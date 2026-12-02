@@ -60,6 +60,8 @@ Fill in at least these values:
 | `META_VERIFY_TOKEN` | new random value; type the same one in Meta (step 6) |
 | `BOT_WHATSAPP_NUMBER` | `15551567876` |
 | `SAMPLE_MAKERS` | `true` (keeps the two sample makers) |
+| `SAMPLE_SMALL` | `true` for a small demo: one sample maker (Kolhapur Chappal Kendra), two sample shops, no past orders |
+| `DEMO_RETAILER_PHONE` / `DEMO_RETAILER_PHONE_2` | optional: your test phones, become Pune Footwear House / Nashik Heritage Store (digits with country code) |
 | `DEMO_MODE` | `false` for the live site |
 
 ## 5. Start
@@ -96,4 +98,5 @@ If it doesn't load: `docker compose logs caddy` (usually DNS not pointing at the
 | Restart after changing `.env` | `docker compose up -d` |
 | Back up the database | `docker compose exec db pg_dump -U karigarsetu karigarsetu > backup-$(date +%F).sql` |
 | Restore a backup | `docker compose exec -T db psql -U karigarsetu karigarsetu < backup-YYYY-MM-DD.sql` |
+| Start the data from scratch (back up first) | `docker compose exec app python -m app.seed --fresh && docker compose restart app` (deletes all orders, chats and supplier logins, then loads the sample data again) |
 | Stop | `docker compose down` (data is kept; `down -v` **deletes** the database) |

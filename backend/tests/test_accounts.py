@@ -284,3 +284,50 @@ def test_makers_start_empty_and_new_maker_adds_designs(client, monkeypatch):
     client.put("/api/stock", headers=h, json={"product_code": "kolhapuri-classic", "size": 8, "ready": 10})
     o = client.post("/api/demo/simulate-order", headers=h).json()
     assert o["product_code"] == "kolhapuri-classic" and o["status"] == "awaiting_maker"
+
+
+def test_small_sample_one_maker_two_shops(client, monkeypatch):
+    """SAMPLE_SMALL: one sample maker, two shops with your test phones, no orders; a new maker joins alongside."""
+    from app import seed as seed_mod
+    from app.core.models import Order, Product, Retailer, Stock
+
+    monkeypatch.setattr(config, "SAMPLE_SMALL", True)
+    monkeypatch.setattr(config, "SEED_DEMO_ORDERS", True)  # ignored in the small demo
+    monkeypatch.setattr(config, "DEMO_RETAILER_PHONE", "13158865652")
+    monkeypatch.setattr(config, "DEMO_RETAILER_PHONE_2", "919422000111")
+    seed_mod.reset()
+    with Session(engine) as s:
+        assert seed_mod.seed(s) is True
+        assert [m.name for m in s.exec(select(Maker))] == ["Kolhapur Chappal Kendra"]
+        shops = {r.name: r.phone for r in s.exec(select(Retailer))}
+        assert shops == {"Pune Footwear House": "13158865652", "Nashik Heritage Store": "919422000111"}
+        assert s.exec(select(Order)).first() is None
+        kendra = s.exec(select(Maker)).one()
+        assert {p.code for p in s.exec(select(Product))} == {"classic", "kapshi", "paytan"}
+        assert all(st.product_id in {p.id for p in s.exec(select(Product))} for st in s.exec(select(Stock)))
+        assert [a.maker_id for a in s.exec(select(SupplierAccount))] == [kendra.id]
+
+    assert [m["name"] for m in client.get("/public/makers").json()] == ["Kolhapur Chappal Kendra"]
+    signup(client)
+    approve(client)
+    h = bearer(login(client))
+    client.post("/api/products", headers=h, json={"name": "Kapshi", "price_per_pair": 600, "sizes": "7, 8"})
+    assert [m["name"] for m in client.get("/public/makers").json()][0] == "Kolhapur Chappal Kendra"
+    assert len(client.get("/public/makers").json()) == 2
+
+
+def test_fresh_wipe_deletes_logins_too(client):
+    """--reset keeps your own supplier login, --fresh deletes it."""
+    from app import seed as seed_mod
+
+    signup(client)
+    approve(client)
+    assert seed_mod.reset() == 1
+    with Session(engine) as s:
+        seed_mod.seed(s)
+    assert login(client).status_code == 200
+    assert seed_mod.reset(keep_logins=False) == 0
+    with Session(engine) as s:
+        seed_mod.seed(s)
+        assert all(a.password_hash == seed_mod.SAMPLE_NO_LOGIN for a in s.exec(select(SupplierAccount)))
+    assert login(client).status_code == 401

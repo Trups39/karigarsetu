@@ -115,7 +115,7 @@ Every message that carries an order's numbers or stage is **fixed text from the 
 | **Maker dashboard** | Overview, orders (approve, decline, counter offer, move forward), stock by size, capacity, designs and prices, audit log |
 | **Email (GoDaddy)** | Contact form → `contact@karigarsetu.co.in`. Supplier emails: application received, approved, rejected; the team gets an alert for each |
 | **Security** | bcrypt passwords, hashed session tokens, lockout after 5 wrong passwords, admin-only `/docs`, signed WhatsApp webhooks, the same field checks on page and server, no secrets in the repo |
-| **Tests** | 198 unit tests (SQLite + PostgreSQL, incl. parallel-approval tests on PostgreSQL) and 106 agent scenarios run against the real Claude |
+| **Tests** | 200 unit tests (SQLite + PostgreSQL, incl. parallel-approval tests on PostgreSQL) and 106 agent scenarios run against the real Claude |
 
 ## Tech stack
 
@@ -351,7 +351,7 @@ Your own maker is never in these files: sign up on the website and approve it at
 
 ```powershell
 cd backend
-python -m pytest -q          # 198 unit tests (3 need PostgreSQL); fake Claude, no real WhatsApp or email
+python -m pytest -q          # 200 unit tests (3 need PostgreSQL); fake Claude, no real WhatsApp or email
 python -m agent_eval.run     # 106 scenarios with the real Claude on a temporary database
 ruff check . ; ruff format .  # code style (pip install ruff)
 ```

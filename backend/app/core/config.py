@@ -82,9 +82,15 @@ SAMPLE_MAKERS = _env("SAMPLE_MAKERS", "true").lower() in ("1", "true", "yes")
 # Load db/demo_orders.sql (past orders and history) when seeding an empty database.
 SEED_DEMO_ORDERS = _env("SEED_DEMO_ORDERS", "true").lower() in ("1", "true", "yes")
 
+# Small demo: only one sample maker (Kolhapur Chappal Kendra) and two sample shops (Pune Footwear House,
+# Nashik Heritage Store), with no past orders. For testing a live server from scratch with your own new maker.
+SAMPLE_SMALL = _env("SAMPLE_SMALL", "false").lower() in ("1", "true", "yes")
+
 # Your real retailer test phone, applied after every seed/reset (digits with country code, no +):
-# DEMO_RETAILER_PHONE becomes Pune Footwear House. (Your maker phone is not preset: sign up with it.)
+# DEMO_RETAILER_PHONE becomes Pune Footwear House, DEMO_RETAILER_PHONE_2 Nashik Heritage Store.
+# (Your maker phone is not preset: sign up with it.)
 DEMO_RETAILER_PHONE = _env("DEMO_RETAILER_PHONE", "").strip().lstrip("+")
+DEMO_RETAILER_PHONE_2 = _env("DEMO_RETAILER_PHONE_2", "").strip().lstrip("+")
 
 # Demo buttons on the dashboard ("Simulate new WhatsApp order", "Simulate retailer accepts").
 # Turn off in production.

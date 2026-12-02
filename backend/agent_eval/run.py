@@ -36,6 +36,8 @@ os.environ.update(
         "SMTP_USERNAME": "",
         "SMTP_PASSWORD": "",  # and no real email
         "DEMO_RETAILER_PHONE": "",
+        "DEMO_RETAILER_PHONE_2": "",
+        "SAMPLE_SMALL": "false",
         "INTERNAL_API_KEY": "agent-eval-key",
         "ADMIN_PASSWORD": "eval-only",
     }
