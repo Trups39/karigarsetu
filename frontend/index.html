@@ -257,12 +257,12 @@ let MAKERS = [
   {id:'patil', name:'Patil Chappal Udyog', place:'Kapshi, Kolhapur district', since:'Verified KarigarSetu supplier', designs:['Kapshi','Kachkadi','Pukari'], facts:[['From ₹420','Per pair'],['30 pairs','Minimum order (all designs together)'],['15 pairs/day','Capacity']], color:'#D9C2A2'}
 ];
 
-/* Add a maker's photo by setting img to a data: URI (remote images are blocked in the artifact) */
+/* Real photos of each design (frontend/assets/images); without img a drawn chappal is shown instead */
 const DESIGNS = [
-  {name:'Kapshi', desc:'Soft leather, pointed toe, decorated strap', c:'#EAD7BC', s:'#8A4A1C', img:''},
-  {name:'Paytan', desc:'Fine hand braiding, the classic look', c:'#D8B88E', s:'#4A2410', img:''},
-  {name:'Kachkadi', desc:'Braided leather all over the upper', c:'#E2C49C', s:'#5E2E0E', img:''},
-  {name:'Pukari', desc:'Plain and sturdy, for everyday wear', c:'#E9D2B4', s:'#7A3E14', img:''}
+  {name:'Kapshi', desc:'Soft leather, pointed toe, decorated strap', c:'#EAD7BC', s:'#8A4A1C', img:'assets/images/design-kapshi.jpg'},
+  {name:'Paytan', desc:'Fine hand braiding, the classic look', c:'#D8B88E', s:'#4A2410', img:'assets/images/design-paytan.jpg'},
+  {name:'Kachkadi', desc:'Braided leather all over the upper', c:'#E2C49C', s:'#5E2E0E', img:'assets/images/design-kachkadi.jpg'},
+  {name:'Pukari', desc:'Plain and sturdy, for everyday wear', c:'#E9D2B4', s:'#7A3E14', img:'assets/images/design-pukari.jpg'}
 ];
 
 // An order is one purchase order to one maker, with a line (item) per design.
@@ -419,7 +419,7 @@ function home(){
     <h2>Traditional designs</h2>
     <p class="note" style="margin-top:-6px">Each style is named after the village that first made it.</p>
     <div class="designs">
-      ${DESIGNS.map(d=>`<div class="design">${d.img?`<img src="${d.img}" alt="${d.name} Kolhapuri chappal" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px">`:chappal(d.c,d.s)}<h3>${d.name}</h3><p>${d.desc}</p></div>`).join('')}
+      ${DESIGNS.map(d=>`<div class="design">${d.img?`<img src="${d.img}" alt="${d.name} Kolhapuri chappal" loading="lazy" style="width:100%;aspect-ratio:1/1;object-fit:cover;object-position:center;border-radius:12px;display:block;background:#F4EBDD">`:chappal(d.c,d.s)}<h3>${d.name}</h3><p>${d.desc}</p></div>`).join('')}
     </div>
   </div></section>
   ${footer()}`;
