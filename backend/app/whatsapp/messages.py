@@ -81,6 +81,64 @@ ICON = {
 }
 
 
+def rupees(n: int) -> str:
+    """Indian grouping, as shops and makers read money: ₹27,500 · ₹1,10,000 · ₹11,00,000."""
+    sign, digits = ("-" if n < 0 else ""), str(abs(int(n)))
+    if len(digits) > 3:
+        head, tail = digits[:-3], digits[-3:]
+        pairs = []
+        while len(head) > 2:
+            pairs.insert(0, head[-2:])
+            head = head[:-2]
+        digits = ",".join([head, *pairs, tail])
+    return f"₹{sign}{digits}"
+
+
+def item_lines(items: list[dict], lang: str = DEFAULT, stock: bool = False, asks: str = "") -> str:
+    """One line per design of an order or quote:
+        • Kolhapuri Classic (साइज 8: 15 · साइज 9: 15): 30 × ₹550 = ₹16,500
+        ✗ Paytan: कारागिराने नाकारली (चामडं संपलं)
+    items: dicts with product, lines {size: qty}, price, and optionally active, reason, ready, to_make,
+    requested_price, was_price. stock=True adds "ready / make" (for the maker). asks="maker" or "shop" adds the
+    shop's wished price ("shop asks ₹450" / "you asked ₹450")."""
+    out = []
+    for it in items:
+        if it.get("active", True) is False:
+            reason = t("line_reason", lang, reason=it["reason"]) if it.get("reason") else ""
+            out.append(t("line_declined", lang, product=it["product"], reason=reason))
+            continue
+        pairs = sum(it["lines"].values())
+        extra = ""
+        if it.get("was_price") and it["was_price"] != it["price"]:
+            extra += t("line_was", lang, price=rupees(it["was_price"]))
+        if asks and it.get("requested_price") and it["requested_price"] != it["price"]:
+            key = "line_shop_asks" if asks == "maker" else "line_you_asked"
+            extra += t(key, lang, price=rupees(it["requested_price"]))
+        if stock:
+            extra += t("line_stock", lang, ready=it.get("ready", 0), to_make=it.get("to_make", 0))
+        out.append(
+            t(
+                "line",
+                lang,
+                product=it["product"],
+                sizes=sizes(it["lines"], lang, sep=" · "),
+                pairs=pairs,
+                price=rupees(it["price"]),
+                total=rupees(pairs * it["price"]),
+                extra=extra,
+            )
+        )
+    return "\n".join(out)
+
+
+def total_line(items: list[dict], lang: str = DEFAULT) -> str:
+    """Total of the active lines: "एकूण 50 जोड्या · ₹26,100"."""
+    live = [it for it in items if it.get("active", True) is not False]
+    pairs = sum(sum(it["lines"].values()) for it in live)
+    money = sum(sum(it["lines"].values()) * it["price"] for it in live)
+    return t("total_line", lang, total=pairs, total_price=rupees(money))
+
+
 def status(value: str, lang: str = DEFAULT) -> str:
     return STATUS.get(value, {}).get(norm(lang), value)
 
@@ -92,31 +150,14 @@ def icon(value: str) -> str:
 TEXTS = {
     # ---- to the maker ----
     "maker_new_order": {
-        "English": (
-            "📨 *New order request {code}*\nShop: {retailer}{city}\n{product}, {total} pairs ({lines})\n"
-            "Ready {ready} · To make {to_make}\n"
-            "{price}/pair · total {total_price} · earliest {date}{request}\n\n{menu}"
-        ),
-        "Marathi": (
-            "📨 *नवीन ऑर्डर विनंती {code}*\nदुकान: {retailer}{city}\n{product}, {total} जोड्या ({lines})\n"
-            "तयार {ready} · बनवायच्या {to_make}\n"
-            "{price}/जोडी · एकूण {total_price} · सर्वात लवकर {date}{request}\n\n{menu}"
-        ),
-        "Hindi": (
-            "📨 *नया ऑर्डर अनुरोध {code}*\nदुकान: {retailer}{city}\n{product}, {total} जोड़ी ({lines})\n"
-            "तैयार {ready} · बनानी हैं {to_make}\n"
-            "{price}/जोड़ी · कुल {total_price} · सबसे जल्दी {date}{request}\n\n{menu}"
-        ),
+        "English": "📨 *New order request {code}*\nShop: {retailer}{city}\n{lines}\n*{total_line}* · earliest {date}{request}\n\n{menu}",
+        "Marathi": "📨 *नवीन ऑर्डर विनंती {code}*\nदुकान: {retailer}{city}\n{lines}\n*{total_line}* · सर्वात लवकर {date}{request}\n\n{menu}",
+        "Hindi": "📨 *नया ऑर्डर अनुरोध {code}*\nदुकान: {retailer}{city}\n{lines}\n*{total_line}* · सबसे जल्दी {date}{request}\n\n{menu}",
     },
     "maker_shop_request": {
         "English": "\nShop's request: {text}",
         "Marathi": "\nदुकानाची विनंती: {text}",
         "Hindi": "\nदुकान का अनुरोध: {text}",
-    },
-    "maker_shop_price": {
-        "English": "\nShop's request: {price}/pair instead of {list_price} · new total {total_price}",
-        "Marathi": "\nदुकानाची विनंती: {list_price} ऐवजी {price}/जोडी · नवीन एकूण {total_price}",
-        "Hindi": "\nदुकान का अनुरोध: {list_price} की जगह {price}/जोड़ी · नया कुल {total_price}",
     },
     "maker_shop_date": {
         "English": "\nShop's request: delivery by {date}",
@@ -143,17 +184,12 @@ TEXTS = {
         "Marathi": "उत्तर द्या: *1* दुकानाची विनंती मान्य करून मंजूर ({summary}) · *2* नाकारा · *3* काउंटर ऑफर",
         "Hindi": "जवाब दें: *1* दुकान का अनुरोध मानकर मंज़ूर ({summary}) · *2* मना करें · *3* काउंटर ऑफर",
     },
-    "summary_price": {
-        "English": "{price}/pair, total {total_price}",
-        "Marathi": "{price}/जोडी, एकूण {total_price}",
-        "Hindi": "{price}/जोड़ी, कुल {total_price}",
-    },
     "summary_date": {"English": "delivery {date}", "Marathi": "डिलिव्हरी {date}", "Hindi": "डिलीवरी {date}"},
     "per_pair": {"English": "{price}/pair", "Marathi": "{price}/जोडी", "Hindi": "{price}/जोड़ी"},
     "maker_approved": {
-        "English": "✅ {code} approved: {price}/pair, total {total_price}. Delivery by {date}. The shop has been told.{accepted}",
-        "Marathi": "✅ {code} मंजूर: {price}/जोडी, एकूण {total_price}. डिलिव्हरी {date} पर्यंत. दुकानाला कळवले.{accepted}",
-        "Hindi": "✅ {code} मंज़ूर: {price}/जोड़ी, कुल {total_price}. डिलीवरी {date} तक. दुकान को बता दिया.{accepted}",
+        "English": "✅ {code} approved: {total_line}. Delivery by {date}. The shop has been told.{accepted}",
+        "Marathi": "✅ {code} मंजूर: {total_line}. डिलिव्हरी {date} पर्यंत. दुकानाला कळवले.{accepted}",
+        "Hindi": "✅ {code} मंज़ूर: {total_line}. डिलीवरी {date} तक. दुकान को बता दिया.{accepted}",
     },
     "maker_request_accepted": {
         "English": "\n(Shop's request accepted: {what}.)",
@@ -166,31 +202,14 @@ TEXTS = {
         "Hindi": "❌ ऑर्डर अनुरोध {code} नामंज़ूर. दुकान को बता दिया.",
     },
     "maker_counter_sent": {
-        "English": (
-            "🔁 Counter offer for {code} sent to the shop: {price}/pair, total {total_price}, delivery {date}. "
-            "We'll tell you when they reply."
-        ),
-        "Marathi": (
-            "🔁 {code} साठी काउंटर ऑफर दुकानाला पाठवली: {price}/जोडी, एकूण {total_price}, डिलिव्हरी {date}. "
-            "उत्तर आल्यावर कळवू."
-        ),
-        "Hindi": (
-            "🔁 {code} के लिए काउंटर ऑफर दुकान को भेजा: {price}/जोड़ी, कुल {total_price}, डिलीवरी {date}. जवाब आने पर बताएंगे."
-        ),
+        "English": "🔁 Counter offer for {code} sent to the shop:\n{lines}\n{total_line}, delivery {date}. We'll tell you when they reply.",
+        "Marathi": "🔁 {code} साठी काउंटर ऑफर दुकानाला पाठवली:\n{lines}\n{total_line}, डिलिव्हरी {date}. उत्तर आल्यावर कळवू.",
+        "Hindi": "🔁 {code} के लिए काउंटर ऑफर दुकान को भेजा:\n{lines}\n{total_line}, डिलीवरी {date}. जवाब आने पर बताएंगे.",
     },
     "maker_counter_accepted": {
-        "English": (
-            "✅ {retailer} accepted your counter offer for {code}: {total} pairs × {price} = {total_price}. "
-            "Order confirmed, delivery by {date}."
-        ),
-        "Marathi": (
-            "✅ {retailer} यांनी {code} साठी तुमची काउंटर ऑफर स्वीकारली: {total} जोड्या × {price} = {total_price}. "
-            "ऑर्डर कन्फर्म, डिलिव्हरी {date} पर्यंत."
-        ),
-        "Hindi": (
-            "✅ {retailer} ने {code} के लिए आपका काउंटर ऑफर मान लिया: {total} जोड़ी × {price} = {total_price}. "
-            "ऑर्डर कन्फ़र्म, डिलीवरी {date} तक."
-        ),
+        "English": "✅ {retailer} accepted your counter offer for {code}: {total_line}. Order confirmed, delivery by {date}.",
+        "Marathi": "✅ {retailer} यांनी {code} साठी तुमची काउंटर ऑफर स्वीकारली: {total_line}. ऑर्डर कन्फर्म, डिलिव्हरी {date} पर्यंत.",
+        "Hindi": "✅ {retailer} ने {code} के लिए आपका काउंटर ऑफर मान लिया: {total_line}. ऑर्डर कन्फ़र्म, डिलीवरी {date} तक.",
     },
     "maker_counter_declined": {
         "English": "❌ {retailer} declined your counter offer for {code}. The order is cancelled.",
@@ -251,36 +270,14 @@ TEXTS = {
     },
     # ---- to the shop (retailer) ----
     "quote_block": {
-        "English": (
-            "🧾 *Quote{n}* (not an order yet)\n{maker}, {place} · {product}\n{pairs}\n"
-            "Ready now {ready} · To be made {to_make}\n{price}/pair · Total *{total_price}*\n"
-            "Earliest delivery: {date}{requests}"
-        ),
-        "Marathi": (
-            "🧾 *कोटेशन{n}* (ही अजून ऑर्डर नाही)\n{maker}, {place} · {product}\n{pairs}\n"
-            "आत्ता तयार {ready} · बनवायच्या {to_make}\n{price}/जोडी · एकूण *{total_price}*\n"
-            "सर्वात लवकर डिलिव्हरी: {date}{requests}"
-        ),
-        "Hindi": (
-            "🧾 *कोटेशन{n}* (यह अभी ऑर्डर नहीं है)\n{maker}, {place} · {product}\n{pairs}\n"
-            "अभी तैयार {ready} · बनानी हैं {to_make}\n{price}/जोड़ी · कुल *{total_price}*\n"
-            "सबसे जल्दी डिलीवरी: {date}{requests}"
-        ),
-    },
-    "pairs_many": {
-        "English": "{lines} = {total} pairs",
-        "Marathi": "{lines} = {total} जोड्या",
-        "Hindi": "{lines} = {total} जोड़ी",
-    },
-    "pairs_one": {
-        "English": "{size}: {total} pairs",
-        "Marathi": "{size}: {total} जोड्या",
-        "Hindi": "{size}: {total} जोड़ी",
+        "English": "🧾 *Quote{n}* (not an order yet)\n{maker}, {place}\n{lines}\n*{total_line}*\nReady now {ready} · To be made {to_make}\nEarliest delivery: {date}{requests}",
+        "Marathi": "🧾 *कोटेशन{n}* (ही अजून ऑर्डर नाही)\n{maker}, {place}\n{lines}\n*{total_line}*\nआत्ता तयार {ready} · बनवायच्या {to_make}\nसर्वात लवकर डिलिव्हरी: {date}{requests}",
+        "Hindi": "🧾 *कोटेशन{n}* (यह अभी ऑर्डर नहीं है)\n{maker}, {place}\n{lines}\n*{total_line}*\nअभी तैयार {ready} · बनानी हैं {to_make}\nसबसे जल्दी डिलीवरी: {date}{requests}",
     },
     "quote_req_price": {
-        "English": "\nYou asked {price}/pair: the maker will decide. Until then the price is {list_price}.",
-        "Marathi": "\nतुम्ही मागितलेला दर {price}/जोडी: कारागीर ठरवतील. तोपर्यंत दर {list_price}.",
-        "Hindi": "\nआपने {price}/जोड़ी माँगा है: कारीगर तय करेंगे. तब तक दाम {list_price}.",
+        "English": "\nYou asked {price}/pair for {product}: the maker will decide. Until then the price is {list_price}.",
+        "Marathi": "\n{product} साठी तुम्ही मागितलेला दर {price}/जोडी: कारागीर ठरवतील. तोपर्यंत दर {list_price}.",
+        "Hindi": "\n{product} के लिए आपने {price}/जोड़ी माँगा है: कारीगर तय करेंगे. तब तक दाम {list_price}.",
     },
     "quote_req_date": {
         "English": "\nYou asked for delivery by {date}: the maker will confirm.",
@@ -298,14 +295,9 @@ TEXTS = {
         "Hindi": "कारीगर को भेजने के लिए *हां*, रद्द करने के लिए *नहीं* भेजें, या बताइए क्या बदलना है.",
     },
     "quote_footer_many": {
-        "English": (
-            "Reply *YES* to send all {n} ({n} separate order requests), *NO* to cancel, or tell me what to change."
-        ),
-        "Marathi": (
-            "सगळी {n} पाठवण्यासाठी *हो* पाठवा ({n} वेगळ्या ऑर्डर विनंत्या जातील), "
-            "रद्द करण्यासाठी *नाही*, किंवा काय बदलायचे ते सांगा."
-        ),
-        "Hindi": ("सभी {n} भेजने के लिए *हां* भेजें ({n} अलग ऑर्डर अनुरोध जाएंगे), रद्द करने के लिए *नहीं*, या बताइए क्या बदलना है."),
+        "English": "Reply *YES* to send all {n} ({n} separate order requests, one per maker), *NO* to cancel, or tell me what to change.",
+        "Marathi": "सगळी {n} पाठवण्यासाठी *हो* पाठवा ({n} वेगळ्या ऑर्डर विनंत्या, प्रत्येक कारागिराला एक), रद्द करण्यासाठी *नाही*, किंवा काय बदलायचे ते सांगा.",
+        "Hindi": "सभी {n} भेजने के लिए *हां* भेजें ({n} अलग ऑर्डर अनुरोध, हर कारीगर को एक), रद्द करने के लिए *नहीं*, या बताइए क्या बदलना है.",
     },
     "below_minimum": {
         "English": (
@@ -345,9 +337,9 @@ TEXTS = {
         "Hindi": "🧾 कोटेशन रद्द. कारीगर को कुछ नहीं भेजा गया. नए कोटेशन के लिए कभी भी मैसेज करें.",
     },
     "order_request_block": {
-        "English": "📨 *Order request {code}* sent to {maker}.\n{product}, {total} pairs × {price} = {total_price}.{requests}",
-        "Marathi": "📨 *ऑर्डर विनंती {code}* {maker} कडे पाठवली.\n{product}, {total} जोड्या × {price} = {total_price}.{requests}",
-        "Hindi": "📨 *ऑर्डर अनुरोध {code}* {maker} को भेजा गया.\n{product}, {total} जोड़ी × {price} = {total_price}.{requests}",
+        "English": "📨 *Order request {code}* sent to {maker}.\n{lines}\n{total_line}{requests}",
+        "Marathi": "📨 *ऑर्डर विनंती {code}* {maker} कडे पाठवली.\n{lines}\n{total_line}{requests}",
+        "Hindi": "📨 *ऑर्डर अनुरोध {code}* {maker} को भेजा गया.\n{lines}\n{total_line}{requests}",
     },
     "order_request_short": {
         "English": "📨 *Order request {codes}* sent to the maker. *Not confirmed yet:* we'll message you here.",
@@ -365,9 +357,9 @@ TEXTS = {
         "Hindi": "*अभी कन्फ़र्म नहीं:* कारीगर मंज़ूर करेंगे, बदलाव सुझाएंगे या मना करेंगे. जवाब आते ही यहीं बताएंगे.",
     },
     "retailer_status": {
-        "English": "{icon} *{code}* · {status}\n{product}, {total} pairs × {price} = {total_price}{when}",
-        "Marathi": "{icon} *{code}* · {status}\n{product}, {total} जोड्या × {price} = {total_price}{when}",
-        "Hindi": "{icon} *{code}* · {status}\n{product}, {total} जोड़ी × {price} = {total_price}{when}",
+        "English": "{icon} *{code}* · {status}\n{lines}\n{total_line}{when}",
+        "Marathi": "{icon} *{code}* · {status}\n{lines}\n{total_line}{when}",
+        "Hindi": "{icon} *{code}* · {status}\n{lines}\n{total_line}{when}",
     },
     "when_due": {
         "English": "\nDelivery by {date}",
@@ -380,18 +372,9 @@ TEXTS = {
         "Hindi": "\nसबसे जल्दी डिलीवरी: {date}",
     },
     "retailer_confirmed": {
-        "English": (
-            "✅ *Order {code} confirmed* by {maker}.\n{product}, {total} pairs × {price} = {total_price}. "
-            "Delivery by {date}.\nWe'll send updates here."
-        ),
-        "Marathi": (
-            "✅ *ऑर्डर {code} कन्फर्म* — {maker} यांनी मंजूर केली.\n{product}, {total} जोड्या × {price} = {total_price}. "
-            "डिलिव्हरी {date} पर्यंत.\nपुढील अपडेट इथेच पाठवू."
-        ),
-        "Hindi": (
-            "✅ *ऑर्डर {code} कन्फ़र्म* — {maker} ने मंज़ूर किया.\n{product}, {total} जोड़ी × {price} = {total_price}. "
-            "डिलीवरी {date} तक.\nआगे के अपडेट यहीं भेजेंगे."
-        ),
+        "English": "✅ *Order {code} confirmed* by {maker}.\n{lines}\n*{total_line}*. Delivery by {date}.\nWe'll send updates here.",
+        "Marathi": "✅ *ऑर्डर {code} कन्फर्म* — {maker} यांनी मंजूर केली.\n{lines}\n*{total_line}*. डिलिव्हरी {date} पर्यंत.\nपुढील अपडेट इथेच पाठवू.",
+        "Hindi": "✅ *ऑर्डर {code} कन्फ़र्म* — {maker} ने मंज़ूर किया.\n{lines}\n*{total_line}*. डिलीवरी {date} तक.\nआगे के अपडेट यहीं भेजेंगे.",
     },
     "retailer_declined": {
         "English": (
@@ -408,18 +391,9 @@ TEXTS = {
     },
     "reason": {"English": " Reason: {reason}.", "Marathi": " कारण: {reason}.", "Hindi": " कारण: {reason}."},
     "retailer_counter": {
-        "English": (
-            "🔁 *Counter offer for {code}*\n{maker} can do {total} pairs × {price} = {total_price}, "
-            "delivery by {date}.{note}\nReply *YES* to confirm the order or *NO* to cancel it."
-        ),
-        "Marathi": (
-            "🔁 *{code} साठी काउंटर ऑफर* (कारागिराचा नवा दर/तारीख)\n{maker} {total} जोड्या × {price} = {total_price}, "
-            "डिलिव्हरी {date} पर्यंत करू शकतात.{note}\nऑर्डर कन्फर्म करण्यासाठी *हो*, रद्द करण्यासाठी *नाही* पाठवा."
-        ),
-        "Hindi": (
-            "🔁 *{code} के लिए काउंटर ऑफर* (कारीगर का नया दाम/तारीख)\n{maker} {total} जोड़ी × {price} = {total_price}, "
-            "डिलीवरी {date} तक कर सकते हैं.{note}\nऑर्डर कन्फ़र्म करने के लिए *हां*, रद्द करने के लिए *नहीं* भेजें."
-        ),
+        "English": "🔁 *Counter offer for {code}*\n{maker} can do:\n{lines}\n*{total_line}*, delivery by {date}.{note}\nReply *YES* to confirm the order or *NO* to cancel it.",
+        "Marathi": "🔁 *{code} साठी काउंटर ऑफर* (कारागिराचे बदल)\n{maker} हे करू शकतात:\n{lines}\n*{total_line}*, डिलिव्हरी {date} पर्यंत.{note}\nऑर्डर कन्फर्म करण्यासाठी *हो*, रद्द करण्यासाठी *नाही* पाठवा.",
+        "Hindi": "🔁 *{code} के लिए काउंटर ऑफर* (कारीगर के बदलाव)\n{maker} यह कर सकते हैं:\n{lines}\n*{total_line}*, डिलीवरी {date} तक.{note}\nऑर्डर कन्फ़र्म करने के लिए *हां*, रद्द करने के लिए *नहीं* भेजें.",
     },
     "note": {"English": "\nNote: {note}", "Marathi": "\nटीप: {note}", "Hindi": "\nनोट: {note}"},
     "retailer_which_counter": {
@@ -446,6 +420,71 @@ TEXTS = {
         "English": "Sorry, I couldn't finish that. The maker will get back to you.",
         "Marathi": "माफ करा, हे पूर्ण करता आले नाही. कारागीर लवकरच संपर्क करतील.",
         "Hindi": "माफ़ कीजिए, यह पूरा नहीं हो सका. कारीगर जल्द ही संपर्क करेंगे.",
+    },
+    "line": {
+        "English": "• {product} ({sizes}): {pairs} × {price} = {total}{extra}",
+        "Marathi": "• {product} ({sizes}): {pairs} × {price} = {total}{extra}",
+        "Hindi": "• {product} ({sizes}): {pairs} × {price} = {total}{extra}",
+    },
+    "line_declined": {
+        "English": "✗ {product}: declined by the maker{reason}",
+        "Marathi": "✗ {product}: कारागिराने नाकारली{reason}",
+        "Hindi": "✗ {product}: कारीगर ने मना किया{reason}",
+    },
+    "line_reason": {
+        "English": " ({reason})",
+        "Marathi": " ({reason})",
+        "Hindi": " ({reason})",
+    },
+    "line_stock": {
+        "English": " · ready {ready} · make {to_make}",
+        "Marathi": " · तयार {ready} · बनवायच्या {to_make}",
+        "Hindi": " · तैयार {ready} · बनानी हैं {to_make}",
+    },
+    "line_was": {
+        "English": " (was {price})",
+        "Marathi": " (आधी {price})",
+        "Hindi": " (पहले {price})",
+    },
+    "line_shop_asks": {
+        "English": " · shop asks {price}",
+        "Marathi": " · दुकानाची विनंती {price}",
+        "Hindi": " · दुकान का अनुरोध {price}",
+    },
+    "line_you_asked": {
+        "English": " · you asked {price}",
+        "Marathi": " · तुमची विनंती {price}",
+        "Hindi": " · आपका अनुरोध {price}",
+    },
+    "total_line": {
+        "English": "Total {total} pairs · {total_price}",
+        "Marathi": "एकूण {total} जोड्या · {total_price}",
+        "Hindi": "कुल {total} जोड़ी · {total_price}",
+    },
+    "maker_menu_lines": {
+        "English": "\nTo drop one design, write e.g. *Paytan nako* (the shop is asked to accept the rest).",
+        "Marathi": "\nएक डिझाइन वगळायची असेल तर लिहा, उदा. *Paytan nako* (बाकीसाठी दुकानाला विचारले जाईल).",
+        "Hindi": "\nएक डिज़ाइन हटाना हो तो लिखें, जैसे *Paytan nahi* (बाकी के लिए दुकान से पूछा जाएगा).",
+    },
+    "summary_total": {
+        "English": "total {total_price}",
+        "Marathi": "एकूण {total_price}",
+        "Hindi": "कुल {total_price}",
+    },
+    "maker_counter_which_design": {
+        "English": "{code} has {n} designs ({designs}). Say which one gets the new price, e.g. *{example} 450 kar*, or use your dashboard.",
+        "Marathi": "{code} मध्ये {n} डिझाइन आहेत ({designs}). नवीन दर कोणत्या डिझाइनला ते सांगा, उदा. *{example} 450 kar*, किंवा डॅशबोर्ड वापरा.",
+        "Hindi": "{code} में {n} डिज़ाइन हैं ({designs}). नया दाम किस डिज़ाइन का है बताइए, जैसे *{example} 450 kar do*, या डैशबोर्ड इस्तेमाल करें.",
+    },
+    "maker_menu_many": {
+        "English": "Reply: *1* approve all · *2* decline all · *3* counter offer",
+        "Marathi": "उत्तर द्या: *1* सगळी मंजूर · *2* सगळी नाकारा · *3* काउंटर ऑफर",
+        "Hindi": "जवाब दें: *1* सब मंज़ूर · *2* सब नामंज़ूर · *3* काउंटर ऑफर",
+    },
+    "maker_menu_request_many": {
+        "English": "Reply: *1* approve all with the shop's request ({summary}) · *2* decline all · *3* counter offer",
+        "Marathi": "उत्तर द्या: *1* दुकानाची विनंती मान्य करून सगळी मंजूर ({summary}) · *2* सगळी नाकारा · *3* काउंटर ऑफर",
+        "Hindi": "जवाब दें: *1* दुकान का अनुरोध मानकर सब मंज़ूर ({summary}) · *2* सब नामंज़ूर · *3* काउंटर ऑफर",
     },
     # ---- to anyone ----
     "not_text": {

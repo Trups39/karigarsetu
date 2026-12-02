@@ -38,8 +38,12 @@ def run_sql_file(session: Session, path: Path) -> int:
 
 
 def seed(session: Session) -> bool:
-    """Load the SQL files into an empty database. Returns True if it loaded anything."""
+    """Load the SQL files into an empty database. Returns True if it loaded anything.
+    Always gives orders from before order lines existed (and the SQL demo orders) their one line."""
+    from .services.orders import migrate_legacy_orders
+
     if session.exec(select(Retailer)).first() or session.exec(select(Maker)).first():
+        migrate_legacy_orders(session)
         return False
     run_sql_file(session, DB_DIR / "retailers.sql")
     if config.SAMPLE_MAKERS:
@@ -51,6 +55,7 @@ def seed(session: Session) -> bool:
     from .services.accounts import relink_accounts
 
     relink_accounts(session)  # supplier logins kept by --reset point at their maker again
+    migrate_legacy_orders(session)
     return True
 
 

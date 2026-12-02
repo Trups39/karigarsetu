@@ -19,7 +19,7 @@ from typing import Protocol
 
 from sqlmodel import Session
 
-from ..core.models import Maker, Order, Product
+from ..core.models import Maker, Order
 from ..services import orders
 from . import messages as i18n
 
@@ -47,96 +47,100 @@ def safely(build: Callable[[], str], fallback: str, what: str) -> str:
 # ---------- to the shop ----------
 
 
-def _quote_requests(q: QuoteLike, lang: str) -> str:
-    f = q.feasibility
+def _quote_requests(qs: Sequence[QuoteLike], session: Session, lang: str) -> str:
     out = ""
-    if q.requested_price is not None and q.requested_price != f["price_per_pair"]:
-        out += i18n.t(
-            "quote_req_price",
-            lang,
-            price=orders.rupees(q.requested_price),
-            list_price=orders.rupees(f["price_per_pair"]),
-        )
-    if q.requested_date is not None:
-        earliest = date.fromisoformat(f["earliest_date"])
-        if q.requested_date < earliest:
+    for q in qs:
+        f = q.feasibility
+        if q.requested_price is not None and q.requested_price != f["price_per_pair"]:
             out += i18n.t(
-                "quote_req_date_too_early",
+                "quote_req_price",
                 lang,
-                date=i18n.fmt_date(q.requested_date, lang),
-                earliest=i18n.fmt_date(earliest, lang),
+                product=f["product_name"],
+                price=orders.rupees(q.requested_price),
+                list_price=orders.rupees(f["price_per_pair"]),
             )
-        else:
-            out += i18n.t("quote_req_date", lang, date=i18n.fmt_date(q.requested_date, lang))
+    wished = next((q.requested_date for q in qs if q.requested_date), None)
+    if wished:
+        earliest = max(date.fromisoformat(q.feasibility["earliest_date"]) for q in qs)
+        key = "quote_req_date_too_early" if wished < earliest else "quote_req_date"
+        out += i18n.t(key, lang, date=i18n.fmt_date(wished, lang), earliest=i18n.fmt_date(earliest, lang))
     return out
 
 
-def _pairs_line(lines: dict[int, int], total: int, lang: str) -> str:
-    """ "साइज 7: 15 · साइज 8: 20 = 35 जोड्या", or for one size just "साइज 8: 30 जोड्या"."""
-    if len(lines) == 1:
-        ((size, _),) = lines.items()
-        return i18n.t("pairs_one", lang, size=f"{i18n.SIZE_WORD[i18n.norm(lang)]} {size}", total=total)
-    return i18n.t("pairs_many", lang, lines=i18n.sizes(lines, lang, sep=" · "), total=total)
+def _quote_items(qs: Sequence[QuoteLike]) -> list[dict]:
+    return [
+        {
+            "product": q.feasibility["product_name"],
+            "code": q.key[1],
+            "lines": dict(q.key[2]),
+            "price": q.feasibility["price_per_pair"],
+        }
+        for q in qs
+    ]
 
 
 def quote(session: Session, quotes: Sequence[QuoteLike], lang: str) -> str:
-    """🧾 One or more quotes from one message, then a single YES / NO line."""
-    blocks = []
-    for n, q in enumerate(quotes, 1):
-        f, maker = q.feasibility, session.get(Maker, q.key[0])
+    """🧾 One quote per maker (each becomes one order request with a line per design), then one YES / NO line."""
+    groups: dict[int, list[QuoteLike]] = {}
+    for q in quotes:
+        groups.setdefault(q.key[0], []).append(q)
+    blocks, all_items = [], []
+    for n, (maker_id, qs) in enumerate(groups.items(), 1):
+        maker, items = session.get(Maker, maker_id), _quote_items(qs)
+        all_items += items
         blocks.append(
             i18n.t(
                 "quote_block",
                 lang,
-                n=f" {n}/{len(quotes)}" if len(quotes) > 1 else "",
+                n=f" {n}/{len(groups)}" if len(groups) > 1 else "",
                 maker=maker.name,
                 place=maker.place.split(",")[0],
-                product=f["product_name"],
-                pairs=_pairs_line(dict(q.key[2]), f["total"], lang),
-                ready=f["ready"],
-                to_make=f["to_make"],
-                price=orders.rupees(f["price_per_pair"]),
-                total_price=orders.rupees(f["total_price"]),
-                date=i18n.fmt_date(date.fromisoformat(f["earliest_date"]), lang),
-                requests=_quote_requests(q, lang),
+                lines=i18n.item_lines(items, lang),
+                total_line=i18n.total_line(items, lang),
+                ready=sum(q.feasibility["ready"] for q in qs),
+                to_make=sum(q.feasibility["to_make"] for q in qs),
+                date=i18n.fmt_date(max(date.fromisoformat(q.feasibility["earliest_date"]) for q in qs), lang),
+                requests=_quote_requests(qs, session, lang),
             )
         )
-    if len(quotes) > 1:
-        pairs = sum(q.feasibility["total"] for q in quotes)
-        money = sum(q.feasibility["total_price"] for q in quotes)
-        blocks.append(i18n.t("grand_total", lang, n=len(quotes), total=pairs, total_price=orders.rupees(money)))
-        footer = i18n.t("quote_footer_many", lang, n=len(quotes))
+    if len(groups) > 1:
+        pairs = sum(sum(it["lines"].values()) for it in all_items)
+        money = sum(sum(it["lines"].values()) * it["price"] for it in all_items)
+        blocks.append(i18n.t("grand_total", lang, n=len(groups), total=pairs, total_price=orders.rupees(money)))
+        footer = i18n.t("quote_footer_many", lang, n=len(groups))
     else:
         footer = i18n.t("quote_footer", lang)
     return "\n\n".join(blocks + [footer])
 
 
 def order_request(session: Session, codes: Sequence[str]) -> str:
-    """📨 The order requests just created from the shop's YES, then one "not confirmed yet" line."""
+    """📨 The order requests just created from the shop's YES (one per maker), then one "not confirmed yet" line."""
     blocks, lang, pairs_all, money_all = [], i18n.DEFAULT, 0, 0
     for code in codes:
         o = orders.get_by_code(session, code)
         lang = orders.retailer_language(session, o)
-        pairs = sum(orders.lines_of(session, o).values())
-        wish = []
-        if o.requested_price is not None:
-            wish.append(i18n.t("per_pair", lang, price=orders.rupees(o.requested_price)))
-        if o.requested_date is not None:
-            wish.append(i18n.t("summary_date", lang, date=i18n.fmt_date(o.requested_date, lang)))
+        items = orders.texts(session, o)
+        wish = (
+            i18n.t(
+                "order_request_wish",
+                lang,
+                what=i18n.t("summary_date", lang, date=i18n.fmt_date(o.requested_date, lang)),
+            )
+            if o.requested_date
+            else ""
+        )
         blocks.append(
             i18n.t(
                 "order_request_block",
                 lang,
                 code=o.code,
                 maker=session.get(Maker, o.maker_id).name,
-                product=session.get(Product, o.product_id).name,
-                total=pairs,
-                price=orders.rupees(o.price_per_pair),
-                total_price=orders.rupees(pairs * o.price_per_pair),
-                requests=i18n.t("order_request_wish", lang, what=", ".join(wish)) if wish else "",
+                lines=i18n.item_lines(items, lang, asks="shop"),
+                total_line=i18n.total_line(items, lang),
+                requests=wish,
             )
         )
-        pairs_all, money_all = pairs_all + pairs, money_all + pairs * o.price_per_pair
+        pairs_all, money_all = pairs_all + orders.order_pairs(session, o), money_all + orders.order_total(session, o)
     if len(codes) > 1:
         blocks.append(i18n.t("grand_total", lang, n=len(codes), total=pairs_all, total_price=orders.rupees(money_all)))
     return "\n\n".join(blocks + [i18n.t("order_request_footer", lang)])
@@ -151,7 +155,6 @@ def order_status(session: Session, code: str) -> str:
     """The shop asked about one of its orders."""
     o = orders.get_by_code(session, code)
     lang = orders.retailer_language(session, o)
-    pairs = sum(orders.lines_of(session, o).values())
     v = o.status.value
     if o.due_date and v not in ("delivered", "rejected"):
         when = i18n.t("when_due", lang, date=i18n.fmt_date(o.due_date, lang))
@@ -159,16 +162,15 @@ def order_status(session: Session, code: str) -> str:
         when = i18n.t("when_earliest", lang, date=i18n.fmt_date(o.proposed_date, lang))
     else:
         when = ""
+    items = orders.texts(session, o)
     return i18n.t(
         "retailer_status",
         lang,
         icon=i18n.icon(v),
         code=o.code,
         status=i18n.status(v, lang),
-        product=session.get(Product, o.product_id).name,
-        total=pairs,
-        price=orders.rupees(o.price_per_pair),
-        total_price=orders.rupees(pairs * o.price_per_pair),
+        lines=i18n.item_lines(items, lang),
+        total_line=i18n.total_line(items, lang),
         when=when,
     )
 
@@ -177,31 +179,33 @@ def order_status(session: Session, code: str) -> str:
 
 
 def maker_approved(session: Session, order: Order, lang: str) -> str:
-    pairs = sum(orders.lines_of(session, order).values())
     accepted = []  # what approving took over from the shop's own request
-    if order.requested_price is not None and order.requested_price == order.price_per_pair:
-        accepted.append(i18n.t("per_pair", lang, price=orders.rupees(order.price_per_pair)))
+    for ln in orders.lines_of(session, order, active_only=True):
+        if ln.item.requested_price is not None and ln.item.requested_price == ln.item.price_per_pair:
+            accepted.append(
+                f"{ln.product.name} " + i18n.t("per_pair", lang, price=orders.rupees(ln.item.price_per_pair))
+            )
     if order.requested_date is not None and order.requested_date == order.due_date:
         accepted.append(i18n.t("summary_date", lang, date=i18n.fmt_date(order.due_date, lang)))
+    items = orders.texts(session, order)
     return i18n.t(
         "maker_approved",
         lang,
         code=order.code,
-        price=orders.rupees(order.price_per_pair),
-        total_price=orders.rupees(pairs * order.price_per_pair),
+        total_line=i18n.total_line(items, lang),
         date=i18n.fmt_date(order.due_date, lang),
         accepted=i18n.t("maker_request_accepted", lang, what=", ".join(accepted)) if accepted else "",
     )
 
 
 def maker_counter_sent(session: Session, order: Order, lang: str) -> str:
-    pairs = sum(orders.lines_of(session, order).values())
+    items = orders.texts(session, order)
     return i18n.t(
         "maker_counter_sent",
         lang,
         code=order.code,
-        price=orders.rupees(order.price_per_pair),
-        total_price=orders.rupees(pairs * order.price_per_pair),
+        lines=i18n.item_lines(items, lang),
+        total_line=i18n.total_line(items, lang),
         date=i18n.fmt_date(order.due_date, lang),
     )
 
@@ -215,3 +219,16 @@ def maker_stage(order: Order, lang: str) -> str:
     so it is also the fallback when a longer maker message can't be built."""
     v = order.status.value
     return i18n.t("maker_status_done", lang, icon=i18n.icon(v), code=order.code, status=i18n.status(v, lang))
+
+
+def maker_which_design(session: Session, order: Order, lang: str) -> str:
+    """A one-price counter offer ("3 KS-1041 2026-12-05 520") on an order with several designs."""
+    live = orders.lines_of(session, order, active_only=True)
+    return i18n.t(
+        "maker_counter_which_design",
+        lang,
+        code=order.code,
+        n=len(live),
+        designs=", ".join(ln.product.name for ln in live),
+        example=live[-1].product.name.split()[0],
+    )

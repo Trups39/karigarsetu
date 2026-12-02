@@ -25,8 +25,13 @@ class RejectIn(BaseModel):
 
 
 class CounterIn(BaseModel):
+    """A counter offer: a new date, a new price for designs (prices: {design code: price}; price_per_pair only
+    for an order with one design), and/or designs declined (decline: {design code: reason})."""
+
     due_date: Optional[date] = None
     price_per_pair: Optional[int] = Field(default=None, gt=0)
+    prices: dict[str, int] = {}
+    decline: dict[str, str] = {}
     note: str = ""
 
 
@@ -119,7 +124,12 @@ def reject(code: str, body: RejectIn, maker: Maker = Depends(current_maker), ses
 @router.post("/api/orders/{code}/counter")
 def counter(code: str, body: CounterIn, maker: Maker = Depends(current_maker), session: Session = Depends(get_session)):
     o = orders.get_by_code(session, code, maker.id)
-    return order_view(session, orders.counter(session, o, body.due_date, body.price_per_pair, body.note))
+    return order_view(
+        session,
+        orders.counter(
+            session, o, body.due_date, body.price_per_pair, body.note, prices=body.prices, decline=body.decline
+        ),
+    )
 
 
 @router.post("/api/orders/{code}/advance")
@@ -195,7 +205,7 @@ def retailers(maker: Maker = Depends(current_maker), session: Session = Depends(
                 {
                     **r.model_dump(),
                     "orders": len(mine),
-                    "pairs": sum(sum(orders.lines_of(session, o).values()) for o in mine),
+                    "pairs": sum(orders.order_pairs(session, o) for o in mine),
                 }
             )
     return out

@@ -142,6 +142,32 @@ def _converse(client, system: str, tools: list, history: list, execute) -> str |
     return None
 
 
+SENT_LABEL = (
+    "[System note, not written by you or the person: after your last reply the system sent this fixed message. "
+    "It is real and correct; never take it back.]"
+)
+
+
+def remember_sent(session: Session, phone: str, sent: str, memory: str = "sales") -> None:
+    """Save the message the person really got in the chat memory, as a system note after Claude's own reply.
+
+    When a tool's fixed message replaces Claude's "OK", the memory must hold what was actually sent
+    (e.g. "⚠️ the price changed, here is a new quote" instead of "order request will be sent"), or on the
+    next message Claude believes something happened that didn't. It is NOT put into Claude's own turn: Claude
+    would then think it wrote the order number itself and take it back (S34). The note is joined to the
+    person's next message (see run_agent_loop), so turns still alternate."""
+    conv = session.get(Conversation, f"{memory}:{phone}")
+    if not conv or not sent:
+        return
+    history = json.loads(conv.history)
+    if not history or history[-1]["role"] != "assistant":
+        return
+    history.append({"role": "user", "content": f"{SENT_LABEL}\n{sent}"})
+    conv.history = json.dumps(history, default=str)
+    session.add(conv)
+    session.commit()
+
+
 def run_agent_loop(
     session: Session, phone: str, text: str, system: str, tools: list, execute, give_up: str, memory: str = "sales"
 ) -> str:
@@ -160,7 +186,11 @@ def run_agent_loop(
 
     history, reply = None, None
     for attempt, start in enumerate((saved, [])):
-        history = start + [{"role": "user", "content": text}]
+        if start and start[-1]["role"] == "user" and str(start[-1]["content"]).startswith(SENT_LABEL):
+            # the system's note about the last fixed message goes first in this user turn
+            history = start[:-1] + [{"role": "user", "content": f"{start[-1]['content']}\n\n[New message:]\n{text}"}]
+        else:
+            history = start + [{"role": "user", "content": text}]
         try:
             reply = _converse(client, system, tools, history, execute)
             break

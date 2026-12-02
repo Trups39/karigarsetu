@@ -73,29 +73,58 @@ class Stock(SQLModel, table=True):
 
 
 class Order(SQLModel, table=True):
+    """One order per maker, with one OrderItem per design (a purchase order with lines).
+
+    product_id, price_per_pair, requested_price, reserved_ready and to_make are from before orders had lines.
+    They are kept so old databases (NOT NULL columns) keep working: product_id and price_per_pair mirror the
+    first line, and nothing reads them for totals. Use OrderItem."""
+
     id: Optional[int] = Field(default=None, primary_key=True)
     code: str = Field(index=True, unique=True)  # "KS-1042"
     maker_id: int = Field(foreign_key="maker.id", index=True)
-    product_id: int = Field(foreign_key="product.id")
+    product_id: int = Field(foreign_key="product.id")  # legacy: the first line's design
     retailer_id: Optional[int] = Field(default=None, foreign_key="retailer.id", index=True)
     retailer_name: str
     retailer_phone: str
     city: str = ""
     language: str = ""
-    price_per_pair: int
+    price_per_pair: int  # legacy: the first line's price
     status: OrderStatus = OrderStatus.awaiting_maker
-    proposed_date: Optional[date] = None  # from the feasibility check
-    due_date: Optional[date] = None  # agreed date (after approval or counter-offer)
-    requested_price: Optional[int] = None  # shop's wished price per pair; the maker's "1" accepts it
+    proposed_date: Optional[date] = None  # earliest date for all active lines (from the feasibility check)
+    due_date: Optional[date] = None  # agreed date (after approval or counter offer)
+    requested_price: Optional[int] = None  # legacy (now per line: OrderItem.requested_price)
     requested_date: Optional[date] = None  # shop's wished delivery date; the maker's "1" accepts it
-    reserved_ready: int = 0  # pairs taken from stock on approval
-    to_make: int = 0  # pairs booked into production on approval
+    reserved_ready: int = 0  # all lines: pairs taken from stock on approval
+    to_make: int = 0  # all lines: pairs booked into production on approval
     created_at: datetime = Field(default_factory=utcnow)
 
 
-class OrderLine(SQLModel, table=True):
+class ItemStatus(str, Enum):
+    active = "active"
+    declined = "declined"  # the maker can't make this design for this order (the rest goes ahead)
+
+
+class OrderItem(SQLModel, table=True):
+    """One design in an order: its price, the shop's wished price, and what approval reserved."""
+
     id: Optional[int] = Field(default=None, primary_key=True)
     order_id: int = Field(foreign_key="order.id", index=True)
+    product_id: int = Field(foreign_key="product.id", index=True)
+    price_per_pair: int  # the list price when ordered, or the maker's counter offer price
+    requested_price: Optional[int] = None  # shop's wished price per pair; the maker's "1" accepts it
+    status: ItemStatus = ItemStatus.active
+    decline_reason: str = ""
+    proposed_date: Optional[date] = None  # earliest date for this design
+    reserved_ready: int = 0  # pairs taken from stock on approval
+    to_make: int = 0  # pairs booked into production on approval
+
+
+class OrderLine(SQLModel, table=True):
+    """Pairs of one size of one design in an order."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    order_id: int = Field(foreign_key="order.id", index=True)
+    item_id: Optional[int] = Field(default=None, foreign_key="orderitem.id", index=True)  # None only before migration
     size: int
     qty: int
 

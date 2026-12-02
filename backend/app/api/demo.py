@@ -1,4 +1,4 @@
-"""Dashboard demo buttons ("Simulate new WhatsApp order", "Simulate retailer accepts"). Off when DEMO_MODE=false."""
+"""Dashboard demo buttons ("Simulate WhatsApp order request", "Simulate shop accepts"). Off when DEMO_MODE=false."""
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, func, select
@@ -38,22 +38,25 @@ def demo_simulate_order(maker: Maker = Depends(current_maker), session: Session 
     pune_done = session.exec(
         select(Order).where(Order.maker_id == maker.id, Order.retailer_phone == pune_phone)
     ).first()
-    if not pune_done:  # the first one is the demo story: a Pune shop orders 50 pairs
+    if not pune_done:  # the first one is the demo story: a Pune shop orders two designs in one message
         name, city, lang, phone = "Pune Footwear House", "Pune", "Marathi", pune_phone
         p = next((x for x in products_ if x.code == "classic"), products_[0])
-        lines = {7: 15, 8: 20, 9: 15}
+        items = [orders.ItemIn(p.code, {7: 15, 8: 20, 9: 15})]
+        second = next((x for x in products_ if x.code == "paytan"), products_[1] if len(products_) > 1 else None)
+        if second and second.code != p.code:
+            items.append(orders.ItemIn(second.code, {8: 10, 9: 10}))
     else:
         name, city, lang, phone = DEMO_RETAILERS[n % len(DEMO_RETAILERS)]
         p = products_[n % len(products_)]
         sizes = p.size_list()[1:4]
         lines = {sizes[0]: 6 + (n % 5) * 2, sizes[1]: 10 + (n % 3) * 4, sizes[2]: 6 + (n % 4) * 2}
-    if sum(lines.values()) < maker.min_order:
-        lines[sizes[1]] += maker.min_order - sum(lines.values())
+        if sum(lines.values()) < maker.min_order:
+            lines[sizes[1]] += maker.min_order - sum(lines.values())
+        items = [orders.ItemIn(p.code, lines)]
     o, _ = orders.create(
         session,
         maker_id=maker.id,
-        product_code=p.code,
-        lines=lines,
+        items=items,
         retailer_name=name,
         retailer_phone=phone,
         city=city,

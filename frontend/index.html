@@ -187,6 +187,17 @@ td input{width:80px;padding:6px 8px}
 .feas b{display:block;font-size:22px;font-family:'Fraunces',serif}
 .feas small{font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.lines-wrap{overflow-x:auto;margin-top:12px}
+table.lines{font-size:13.5px}
+table.lines td,table.lines th{padding:9px 8px;vertical-align:middle}
+table.lines tr.gone td{color:var(--muted);text-decoration:line-through}
+table.lines tr.gone td:last-child{text-decoration:none}
+table.lines .why{color:var(--red,#B23A2E);font-size:12.5px;text-decoration:none}
+table.lines .ask{display:inline-block;margin-top:3px;font-size:11.5px;background:var(--amber-bg);color:var(--amber);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.sum{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding:12px 2px 2px;margin-top:2px}
+.sum b{font-family:'Fraunces',serif;font-size:20px}
+.btn.xs{padding:4px 10px;font-size:12.5px;border-radius:8px}
+.nw{white-space:nowrap}
 .wa-msg{background:#E9F7EE;border:1px solid #CBEBD6;border-radius:12px;padding:10px 12px;font-size:13.5px;white-space:pre-line;color:#16462A;margin-top:12px}
 .log{list-style:none;margin:0;padding:0}
 .log li{display:flex;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14.5px}
@@ -252,8 +263,12 @@ const DESIGNS = [
   {name:'Pukari', desc:'Plain and sturdy, for everyday wear', c:'#E9D2B4', s:'#7A3E14', img:''}
 ];
 
+// An order is one purchase order to one maker, with a line (item) per design.
+// item status: 'active' or 'declined' (the maker took that design out in a counter offer).
+function item(code, lines, price, extra){ return {code, lines, price, reqPrice:null, status:'active', reason:'', ready:0, make:0, ...(extra||{})}; }
+
 const S = {
-  loggedIn:false, view:'overview', selected:'KS-1042', counterOpen:false, lastMsg:null,
+  loggedIn:false, view:'overview', selected:'KS-1042', counterOpen:false, declineMark:null, lastMsg:null,
   maker:'Shinde Footwear',
   sizes:[6,7,8,9,10],
   products:[
@@ -265,14 +280,17 @@ const S = {
   capacity:{ classic:6, kapshi:4, paytan:8 }, buffer:3,
   committed:{ classic:0, kapshi:24, paytan:0 },
   orders:[
-    {id:'KS-1042', retailer:'Pune Footwear House', city:'Pune', lang:'Marathi', product:'classic', lines:{7:15,8:20,9:15}, status:'awaiting', created:'16 Nov, 01:42', price:550},
-    {id:'KS-1039', retailer:'Nashik Heritage Store', city:'Nashik', lang:'Hindi', product:'kapshi', lines:{7:10,8:16,9:14}, status:'in_production', created:'12 Nov, 11:05', price:620, due:'24 Nov', _make:24},
-    {id:'KS-1036', retailer:'Mumbai Craft Co.', city:'Mumbai', lang:'English', product:'paytan', lines:{8:12,9:12}, status:'delivered', created:'4 Nov, 16:20', price:480, due:'11 Nov'}
+    {id:'KS-1042', retailer:'Pune Footwear House', city:'Pune', lang:'Marathi', status:'awaiting', created:'16 Nov, 01:42', items:[
+      item('classic', {7:15,8:20,9:15}, 550), item('paytan', {8:10,9:10}, 480)]},
+    {id:'KS-1039', retailer:'Nashik Heritage Store', city:'Nashik', lang:'Hindi', status:'in_production', created:'12 Nov, 11:05', due:'24 Nov', items:[
+      item('kapshi', {7:10,8:16,9:14}, 620, {ready:16, make:24})]},
+    {id:'KS-1036', retailer:'Mumbai Craft Co.', city:'Mumbai', lang:'English', status:'delivered', created:'4 Nov, 16:20', due:'11 Nov', items:[
+      item('paytan', {8:12,9:12}, 480, {ready:24, make:0})]}
   ],
   audit:[
     {t:'16 Nov, 01:44', who:'System', text:'Approval request sent to maker on WhatsApp for KS-1042'},
     {t:'16 Nov, 01:43', who:'System', text:'Feasibility for KS-1042: 20 ready, 30 to make, earliest 24 Nov'},
-    {t:'16 Nov, 01:42', who:'AI agent', text:'Drafted KS-1042 from Marathi message: Classic, 50 pairs (7:15, 8:20, 9:15)'},
+    {t:'16 Nov, 01:42', who:'AI agent', text:'Drafted KS-1042 from Marathi message: Kolhapuri Classic 50 pairs (7:15, 8:20, 9:15) + Paytan 20 pairs (8:10, 9:10)'},
     {t:'15 Nov, 18:10', who:'Maker', text:'KS-1039 marked in production'},
     {t:'12 Nov, 11:20', who:'Maker', text:'Approved KS-1039 via WhatsApp'},
     {t:'11 Nov, 09:30', who:'Maker', text:'KS-1036 marked delivered'}
@@ -280,21 +298,39 @@ const S = {
   seq:1043, clock:45
 };
 
-const pname = id => S.products.find(p=>p.id===id).name;
-const qty = o => Object.values(o.lines).reduce((a,b)=>a+b,0);
+const pname = id => (S.products.find(p=>p.id===id) || {name:id}).name;
+const pairsOf = it => Object.values(it.lines).reduce((a,b)=>a+b,0);
+const liveItems = o => o.items.filter(i=>i.status!=='declined');
+const qty = o => liveItems(o).reduce((a,i)=>a+pairsOf(i),0);
+const orderTotal = o => liveItems(o).reduce((a,i)=>a+pairsOf(i)*i.price,0);
+const sizesText = it => Object.entries(it.lines).map(([s,q])=>`<span class="nw">${s}: ${q}</span>`).join(' · ');
+const designsNote = o => { const n = o.items.length, k = liveItems(o).length;
+  return n === 1 ? '' : (k === n ? `${n} designs` : `${k} of ${n} designs`); };
 const nowStamp = () => { const m = S.clock++; return '16 Nov, ' + String(1+Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
 const log = (who,text) => S.audit.unshift({t:nowStamp(), who, text});
 
-function feasibility(o){
+// Ready now / to make / earliest date for one line, from stock and capacity (the server's numbers when live).
+function feasItem(o, it){
+  if (!['awaiting','counter'].includes(o.status)) return {ready:it.ready, make:it.make, rows:[], days:0, date:o.due};
+  if (LIVE){ const f = o.feas && o.feas.lines && o.feas.lines[it.code];
+    return f ? {ready:f.ready, make:f.to_make, rows:[], days:0, date:fmtDay(f.earliest_date)} : {ready:it.ready, make:it.make, rows:[], days:0, date:''}; }
   let ready=0, make=0; const rows=[];
-  for (const [size,q] of Object.entries(o.lines)){
-    const have = S.stock[o.product][size]||0;
+  for (const [size,q] of Object.entries(it.lines)){
+    const have = (S.stock[it.code]||{})[size]||0;
     const r = Math.min(have,q), m = q-r;
     ready+=r; make+=m; rows.push({size,q,r,m,have});
   }
-  const cap = S.capacity[o.product];
-  const days = make>0 ? Math.ceil((S.committed[o.product]+make)/cap) + S.buffer : 1;
+  const cap = S.capacity[it.code] || 1;
+  const days = make>0 ? Math.ceil(((S.committed[it.code]||0)+make)/cap) + S.buffer : 1;
   return {ready, make, rows, days, date: fmt(addDays(TODAY,days))};
+}
+// The whole order: totals over its active lines; the earliest date is when the LAST line can be ready.
+function feasibility(o){
+  const per = {}; let ready=0, make=0, days=0, date='';
+  for (const it of liveItems(o)){ const f = feasItem(o, it); per[it.code]=f; ready+=f.ready; make+=f.make;
+    if (f.days >= days){ days=f.days; date=f.date; } }
+  if (LIVE && o.feas) date = fmtDay(o.feas.earliest_date);
+  return {ready, make, days, date, per};
 }
 
 function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2600); }
@@ -577,8 +613,11 @@ function overview(){
 function statusLabel(s){ return ({awaiting:'Order request',counter:'Counter offer sent',approved:'Confirmed',in_production:'Being made',ready:'Ready to ship',delivered:'Delivered',rejected:'Cancelled'})[s]; }
 function statusIcon(s){ return ({awaiting:'📨',counter:'🔁',approved:'✅',in_production:'🛠',ready:'📦',delivered:'🚚',rejected:'❌'})[s] || ''; }
 function orderTable(list){
-  return `<table><thead><tr><th>Order</th><th>Shop</th><th>Design</th><th>Pairs</th><th>Status</th></tr></thead><tbody>
-  ${list.map(o=>`<tr class="click ${S.view==='orders'&&S.selected===o.id?'sel':''}" data-open="${o.id}"><td><b>${o.id}</b><div class="note">${o.created}</div></td><td>${esc(o.retailer)}<div class="note">${o.city} · ${o.lang}</div></td><td>${pname(o.product)}</td><td>${qty(o)}</td><td><span class="pill s-${o.status}">${statusIcon(o.status)} ${statusLabel(o.status)}</span></td></tr>`).join('')}
+  const designs = o => { const live = liveItems(o), gone = o.items.filter(i=>i.status==='declined');
+    const extra = [...live.slice(1).map(i=>'+ '+pname(i.code)), ...gone.map(i=>pname(i.code)+' declined'), designsNote(o)].filter(Boolean);
+    return `${live.length ? pname(live[0].code) : '-'}${extra.length?`<div class="note">${extra.join(' · ')}</div>`:''}`; };
+  return `<table><thead><tr><th>Order</th><th>Shop</th><th>Designs</th><th>Pairs</th><th>Status</th></tr></thead><tbody>
+  ${list.map(o=>`<tr class="click ${S.view==='orders'&&S.selected===o.id?'sel':''}" data-open="${o.id}"><td><b>${o.id}</b><div class="note">${o.created}</div></td><td>${esc(o.retailer)}<div class="note">${o.city} · ${o.lang}</div></td><td>${designs(o)}</td><td>${qty(o)}</td><td><span class="pill s-${o.status}">${statusIcon(o.status)} ${statusLabel(o.status)}</span></td></tr>`).join('')}
   </tbody></table>`;
 }
 
@@ -592,15 +631,25 @@ function orders(){
 }
 
 function orderDetail(o){
-  const f = feasibility(o);
-  const total = qty(o)*o.price;
+  const f = feasibility(o), live = liveItems(o), many = live.length > 1;
+  const open = ['awaiting','counter'].includes(o.status), asks = live.filter(i=>i.reqPrice && i.reqPrice!==i.price);
+  const rows = o.items.map(it=>{
+    const out = it.status==='declined', fi = out ? {ready:'',make:''} : f.per[it.code] || feasItem(o,it);
+    const cls = out ? ' class="gone"' : '';
+    const end = out ? `<span class="why">❌ ${it.reason ? esc(it.reason) : 'declined'}</span>`
+      : (o.status==='awaiting' && many ? `<button class="btn xs danger" data-act="declineLine" data-code="${it.code}" title="Take this design out (a counter offer the shop must accept)">✕ Decline</button>`
+      : (open ? '' : '✅'));
+    return `<tr${cls}><td><b>${esc(pname(it.code))}</b></td><td>${sizesText(it)}</td><td>${pairsOf(it)}</td><td>${fi.ready}</td><td>${fi.make}</td>
+      <td>${rupee(it.price)}${!out&&it.reqPrice&&it.reqPrice!==it.price&&o.status==='awaiting'?`<div><span class="ask">shop asks ${rupee(it.reqPrice)}</span></div>`:''}</td>
+      <td><b>${rupee(pairsOf(it)*it.price)}</b></td><td>${end}</td></tr>`; }).join('');
+  const count = designsNote(o);
   let actions = '';
   if (o.status==='awaiting'){
-    actions = `<div class="actions"><button class="btn ok" data-act="approve">${o.reqPrice ? `Approve at ${rupee(o.reqPrice)} (shop's price)` : 'Approve'}</button><button class="btn" data-act="counter">Counter offer</button><button class="btn danger" data-act="reject">Decline</button></div>
-    ${S.counterOpen?`<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
-      <div class="cols" style="gap:12px"><div class="field"><label for="cd">New delivery date</label><input id="cd" type="date" value="${addDays(TODAY,f.days+3).toISOString().slice(0,10)}"></div>
-      <div class="field"><label for="cp">Price per pair (₹)</label><input id="cp" type="number" step="1" value="${o.price}"></div></div>
-      <button class="btn primary sm" data-act="sendCounter">Send counter offer to shop</button></div>`:''}`;
+    const approveLabel = asks.length===1 && !many ? `Approve at ${rupee(asks[0].reqPrice)} (shop's price)`
+      : (many ? (asks.length === 1 ? `Approve all (${pname(asks[0].code)} at ${rupee(asks[0].reqPrice)})` : asks.length ? "Approve all (shop's prices)" : 'Approve all') : 'Approve');
+    actions = `<div class="actions"><button class="btn ok" data-act="approve">${approveLabel}</button><button class="btn" data-act="counter">Counter offer</button><button class="btn danger" data-act="reject">${many?'Decline order':'Decline'}</button></div>
+    ${many?`<p class="note" style="margin-top:8px">✕ on a line declines just that design; the shop is asked to accept the rest.</p>`:''}
+    ${S.counterOpen?counterForm(o, f):''}`;
   } else if (o.status==='counter'){
     actions = `<div class="actions"><button class="btn ok" data-act="retailerAccept">Simulate shop accepts</button><button class="btn danger" data-act="retailerDecline">Simulate shop declines</button></div>`;
   } else if (o.status==='approved'){
@@ -610,17 +659,49 @@ function orderDetail(o){
   } else if (o.status==='ready'){
     actions = `<div class="actions"><button class="btn primary" data-act="advance" data-to="delivered">Mark delivered</button></div>`;
   }
-  const showFeas = ['awaiting','counter'].includes(o.status);
+  const request = o.status==='awaiting' && (asks.length || o.reqDate) ? `<p class="note" style="margin:4px 0">Shop's request: ${[
+      ...asks.map(i=>`${many?pname(i.code)+' ':''}${rupee(i.reqPrice)}/pair`), ...(o.reqDate?[`delivery ${o.reqDate}`]:[])].join(', ')}${
+      asks.length?` (total ${rupee(live.reduce((a,i)=>a+pairsOf(i)*(i.reqPrice||i.price),0))})`:''}. <b>Approve</b> accepts it.</p>` : '';
+  const used = live.map(i=>i.code);
   return `<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${o.id}</h3><div class="note">${esc(o.retailer)} · ${o.city} · ordered in ${o.lang}</div></div><span class="pill s-${o.status}">${statusIcon(o.status)} ${statusLabel(o.status)}</span></div>
-  <p style="margin:12px 0 4px"><b>${pname(o.product)}</b>, ${qty(o)} pairs · ${rupee(o.price)}/pair · <b>${rupee(total)}</b></p>
-  ${o.status==='awaiting'&&(o.reqPrice||o.reqDate)?`<p class="note" style="margin:4px 0">Shop's request: ${o.reqPrice?`${rupee(o.reqPrice)}/pair (total ${rupee(qty(o)*o.reqPrice)})`:''}${o.reqPrice&&o.reqDate?', ':''}${o.reqDate?`delivery ${o.reqDate}`:''}. <b>Approve</b> accepts it.</p>`:''}
-  ${showFeas?`<div class="feas"><div class="a"><b>${f.ready}</b><small>Ready now</small></div><div class="b"><b>${f.make}</b><small>To make</small></div><div class="c"><b>${o.due||f.date}</b><small>${o.due?'Agreed date':'Earliest delivery'}</small></div></div>
-  <table style="font-size:13.5px"><thead><tr><th>Size</th><th>Ordered</th><th>In stock</th><th>Ready</th><th>To make</th></tr></thead><tbody>
-  ${f.rows.map(r=>`<tr><td>${r.size}</td><td>${r.q}</td><td>${r.have}</td><td>${r.r}</td><td>${r.m}</td></tr>`).join('')}</tbody></table>
-  <p class="note" style="margin-top:8px">Calculated from your stock and capacity: ${S.capacity[o.product]} pairs/day, ${S.committed[o.product]} already committed, ${S.buffer} buffer days.</p>`
-  :`<p class="note">${o.due?'Delivery date: '+o.due:''}</p>`}
+  <div class="lines-wrap"><table class="lines"><thead><tr><th>Design</th><th>Sizes</th><th>Pairs</th><th>Ready</th><th>To make</th><th>Price</th><th>Total</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="sum"><span>${qty(o)} pairs${count?' · '+count:''}</span><b>${rupee(orderTotal(o))}</b></div>
+  ${request}
+  ${open?`<div class="feas"><div class="a"><b>${f.ready}</b><small>Ready now</small></div><div class="b"><b>${f.make}</b><small>To make</small></div><div class="c"><b>${o.due||f.date}</b><small>${o.due?'Agreed date':(many?'Earliest delivery (all designs)':'Earliest delivery')}</small></div></div>
+  <p class="note" style="margin-top:8px">Calculated from your stock and capacity (${used.map(c=>`${pname(c)}: ${S.capacity[c]} pairs/day, ${S.committed[c]||0} already committed`).join('; ')}; ${S.buffer} buffer days).</p>`
+  :`<p class="note">${o.due?'Delivery date: '+o.due:''}${['approved','in_production'].includes(o.status)?` · ${live.reduce((a,i)=>a+(i.ready||0),0)} pairs reserved from stock, ${live.reduce((a,i)=>a+(i.make||0),0)} to make`:''}</p>`}
   ${actions}
   ${S.lastMsg && S.lastMsg.id===o.id?`<div class="wa-msg"><b>WhatsApp sent to shop</b>\n${esc(S.lastMsg.text)}</div>`:''}`;
+}
+
+// Counter offer: a new date and/or a new price per design and/or designs taken out. The shop must accept it.
+function counterForm(o, f){
+  const live = liveItems(o);
+  return `<div class="counter" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+    <div class="field"><label for="cd">New delivery date <span class="note">(leave empty to keep ${f.date})</span></label><input id="cd" type="date" min="${TODAY.toISOString().slice(0,10)}"></div>
+    <table class="lines" style="margin:10px 0"><thead><tr><th>Design</th><th>Price per pair (₹)</th>${live.length>1?'<th>Decline</th><th>Reason (shown to the shop)</th>':''}</tr></thead><tbody>
+    ${live.map(it=>`<tr><td><b>${esc(pname(it.code))}</b><div class="note">${pairsOf(it)} pairs</div></td>
+      <td><input type="number" min="1" step="1" data-cprice="${it.code}" value="${it.price}" style="width:100px"></td>
+      ${live.length>1?`<td><input type="checkbox" data-cdecline="${it.code}" ${S.declineMark===it.code?'checked':''} aria-label="Decline ${esc(pname(it.code))}"></td>
+      <td><input type="text" maxlength="120" data-creason="${it.code}" placeholder="e.g. out of leather" style="width:100%"></td>`:''}</tr>`).join('')}
+    </tbody></table>
+    <button class="btn primary sm" data-act="sendCounter">Send counter offer to shop</button></div>`;
+}
+
+// What the counter form says: {due_date, prices:{code:price}, decline:{code:reason}} with only real changes, or an error.
+function readCounter(o){
+  const d = (document.getElementById('cd')||{}).value || '', prices = {}, decline = {};
+  for (const it of liveItems(o)){
+    const box = document.querySelector(`[data-cdecline="${it.code}"]`);
+    if (box && box.checked){ decline[it.code] = (document.querySelector(`[data-creason="${it.code}"]`).value||'').trim(); continue; }
+    const p = Math.round(+document.querySelector(`[data-cprice="${it.code}"]`).value);
+    if (!p || p < 1) return {error:`Enter a price of at least ₹1 for ${pname(it.code)}`};
+    if (p !== it.price) prices[it.code] = p;
+  }
+  if (d && d < TODAY.toISOString().slice(0,10)) return {error:"The delivery date can't be in the past"};
+  if (Object.keys(decline).length >= liveItems(o).length) return {error:'That declines every design. Use Decline order instead.'};
+  if (!d && !Object.keys(prices).length && !Object.keys(decline).length) return {error:'Change the date, a price, or decline a design first'};
+  return {body:{...(d?{due_date:d}:{}), prices, decline}};
 }
 
 function stock(){
@@ -668,36 +749,44 @@ function audit(){ return `<div class="toprow"><div><h2>Audit log</h2><div class=
 const RETAILERS = [['Kolhapur Footwear Mart','Kolhapur','Marathi'],['Mumbai Craft Co.','Mumbai','English'],['Indore Juti Ghar','Indore','Hindi'],['Satara Chappal Bazaar','Satara','Marathi']];
 function simulate(){
   const [r,c,l] = RETAILERS[S.seq % RETAILERS.length];
-  const p = S.products[S.seq % 3];
-  const lines = {7: 6+(S.seq%5)*2, 8: 10+(S.seq%3)*4, 9: 6+(S.seq%4)*2};
-  const o = {id:'KS-'+(S.seq++), retailer:r, city:c, lang:l, product:p.id, lines, status:'awaiting', created:nowStamp(), price:p.price};
+  const p = S.products[S.seq % 3], q = S.products[(S.seq+2) % 3];
+  const items = [item(p.id, {7: 6+(S.seq%5)*2, 8: 10+(S.seq%3)*4, 9: 6+(S.seq%4)*2}, p.price)];
+  if (S.seq % 2) items.push(item(q.id, {8: 10, 9: 6+(S.seq%3)*2}, q.price));  // every other one: a second design
+  const o = {id:'KS-'+(S.seq++), retailer:r, city:c, lang:l, items, status:'awaiting', created:nowStamp()};
   S.orders.unshift(o);
   const f = feasibility(o);
-  log('AI agent', `Drafted ${o.id} from ${l} message: ${p.name}, ${qty(o)} pairs`);
+  log('AI agent', `Drafted ${o.id} from ${l} message: ${items.map(i=>`${pname(i.code)} ${pairsOf(i)} pairs`).join(' + ')}`);
   log('System', `Feasibility for ${o.id}: ${f.ready} ready, ${f.make} to make, earliest ${f.date}`);
-  log('System', `Approval request sent to maker on WhatsApp for ${o.id}`);
-  S.selected = o.id; S.view='orders'; S.counterOpen=false;
+  log('System', `Order request sent to maker on WhatsApp for ${o.id}`);
+  S.selected = o.id; S.view='orders'; S.counterOpen=false; S.declineMark=null;
   toast(`New order request ${o.id} from ${r}`);
 }
+const lineText = it => it.status==='declined' ? `✗ ${pname(it.code)}: declined by the maker${it.reason?` (${it.reason})`:''}`
+  : `• ${pname(it.code)} (${Object.entries(it.lines).map(([s,q])=>`size ${s}: ${q}`).join(' · ')}): ${pairsOf(it)} × ${rupee(it.price)} = ${rupee(pairsOf(it)*it.price)}`;
 function approve(o, viaRetailer){
+  const accepted = [];
+  if (!viaRetailer) for (const it of liveItems(o)) if (it.reqPrice && it.reqPrice!==it.price){ it.price = it.reqPrice; accepted.push(`${pname(it.code)} ${rupee(it.price)}/pair`); }
   const f = feasibility(o);
-  for (const r of f.rows){ S.stock[o.product][r.size] -= r.r; }
-  S.committed[o.product] += f.make; o._make = f.make;
+  for (const it of liveItems(o)){
+    const fi = f.per[it.code];
+    for (const r of fi.rows){ S.stock[it.code][r.size] -= r.r; }
+    S.committed[it.code] = (S.committed[it.code]||0) + fi.make; it.ready = fi.ready; it.make = fi.make;
+  }
   if (!o.due) o.due = f.date;
   o.status = 'approved';
-  if (!viaRetailer) log('Maker', `Approved ${o.id}: ${qty(o)} pairs, ${rupee(o.price)}/pair, delivery ${o.due}`);
+  if (!viaRetailer) log('Maker', `Approved ${o.id}: ${qty(o)} pairs, ${rupee(orderTotal(o))}, delivery ${o.due}${accepted.length?". Shop's request accepted: "+accepted.join(', '):''}`);
   log('System', `Reserved ${f.ready} ready pairs and booked ${f.make} for production`);
   log('System', `Confirmation sent to ${o.retailer} on WhatsApp`);
-  S.lastMsg = {id:o.id, text:`✅ Order ${o.id} confirmed by ${S.maker}.\n${pname(o.product)}, ${qty(o)} pairs × ${rupee(o.price)} = ${rupee(qty(o)*o.price)}. Delivery by ${o.due}.\nWe'll send updates here.`};
+  S.lastMsg = {id:o.id, text:`✅ Order ${o.id} confirmed by ${S.maker}.\n${o.items.map(lineText).join('\n')}\nTotal ${qty(o)} pairs · ${rupee(orderTotal(o))}. Delivery by ${o.due}.\nWe'll send updates here.`};
 }
 
 document.addEventListener('click', e=>{
   const sc = e.target.closest('[data-scroll]');
   if (sc){ document.getElementById(sc.dataset.scroll).scrollIntoView({behavior:'smooth'}); return; }
   const tab = e.target.closest('[data-tab]');
-  if (tab){ S.view = tab.dataset.tab; S.counterOpen=false; render(); if (LIVE) refresh().then(render).catch(err=>toast(err.message)); return; }
+  if (tab){ S.view = tab.dataset.tab; S.counterOpen=false; S.declineMark=null; render(); if (LIVE) refresh().then(render).catch(err=>toast(err.message)); return; }
   const row = e.target.closest('[data-open]');
-  if (row){ S.selected=row.dataset.open; S.view='orders'; S.counterOpen=false; if (LIVE) S.lastMsg=null; render(); if (LIVE) loadDetail(S.selected).then(render).catch(err=>toast(err.message)); return; }
+  if (row){ S.selected=row.dataset.open; S.view='orders'; S.counterOpen=false; S.declineMark=null; if (LIVE) S.lastMsg=null; render(); if (LIVE) loadDetail(S.selected).then(render).catch(err=>toast(err.message)); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
   const o = S.orders.find(x=>x.id===S.selected);
   if (LIVE){ liveAction(a, o); return; }
@@ -707,27 +796,33 @@ document.addEventListener('click', e=>{
     case 'approve': approve(o); S.counterOpen=false; toast(`${o.id} approved. Shop notified.`); break;
     case 'reject': o.status='rejected'; log('Maker',`Declined ${o.id}`); log('System',`Polite decline sent to ${o.retailer} on WhatsApp`);
       S.lastMsg={id:o.id,text:`❌ Sorry, ${S.maker} can't take order request ${o.id}.\nYou can order from another maker on KarigarSetu.`}; toast(`${o.id} declined`); break;
-    case 'counter': S.counterOpen=!S.counterOpen; break;
+    case 'counter': S.counterOpen=!S.counterOpen; S.declineMark=null; break;
+    case 'declineLine': S.counterOpen=true; S.declineMark=a.dataset.code; break;
     case 'sendCounter': {
-      const d = document.getElementById('cd').value, p = Math.round(+document.getElementById('cp').value);
-      if (!d || !p || p<1){ toast('Enter a date and a price first'); return; }
-      o.due = fmt(new Date(d+'T09:00:00')); o.price = p; o.status='counter';
-      log('Maker',`Counter offer for ${o.id}: ${rupee(p)}/pair, delivery ${o.due}`);
+      const c = readCounter(o);
+      if (c.error){ toast(c.error); return; }
+      const f = feasibility(o), was = {};
+      for (const it of liveItems(o)){
+        if (it.code in c.body.decline){ it.status='declined'; it.reason=c.body.decline[it.code]; }
+        else if (it.code in c.body.prices){ was[it.code]=it.price; it.price=c.body.prices[it.code]; }
+      }
+      o.due = c.body.due_date ? fmt(new Date(c.body.due_date+'T09:00:00')) : feasibility(o).date || f.date;
+      o.status='counter';
+      log('Maker',`Counter offer for ${o.id}: ${o.items.map(i=>i.status==='declined'?`${pname(i.code)} declined`:`${pname(i.code)} ${rupee(i.price)}/pair`).join('; ')}, delivery ${o.due}`);
       log('System',`Counter offer sent to ${o.retailer} on WhatsApp`);
-      S.lastMsg={id:o.id,text:`🔁 Counter offer for ${o.id}\n${S.maker} can do ${qty(o)} pairs × ${rupee(p)} = ${rupee(qty(o)*p)}, delivery by ${o.due}.\nReply YES to confirm the order or NO to cancel it.`};
-      S.counterOpen=false; toast('Counter offer sent'); break; }
+      S.lastMsg={id:o.id,text:`🔁 Counter offer for ${o.id}\n${S.maker} can do:\n${o.items.map(i=>lineText(i)+(was[i.code]?` (was ${rupee(was[i.code])})`:'')).join('\n')}\nTotal ${qty(o)} pairs · ${rupee(orderTotal(o))}, delivery by ${o.due}.\nReply YES to confirm the order or NO to cancel it.`};
+      S.counterOpen=false; S.declineMark=null; toast('Counter offer sent'); break; }
     case 'retailerAccept': log('Retailer',`Accepted counter offer for ${o.id}`); approve(o,true); toast(`${o.id} confirmed`); break;
     case 'retailerDecline': o.status='rejected'; log('Retailer',`Declined counter offer for ${o.id}`); S.lastMsg=null; break;
     case 'advance': {
       const to = a.dataset.to; o.status = to;
-      if (to==='ready'){ const f=qtyMake(o); S.committed[o.product]=Math.max(0,S.committed[o.product]-f); }
+      if (to==='ready') for (const it of liveItems(o)) S.committed[it.code]=Math.max(0,(S.committed[it.code]||0)-(it.make||0));
       log('Maker',`${o.id} marked ${statusLabel(to).toLowerCase()}`);
       log('System',`Status update sent to ${o.retailer} on WhatsApp`);
       S.lastMsg={id:o.id,text:`${statusIcon(to)} ${o.id}: ${statusLabel(to).toLowerCase()}.`}; break; }
   }
   render();
 });
-function qtyMake(o){ return o._make ?? 0; }
 
 document.addEventListener('change', e=>{
   const t = e.target; const v = Math.max(0, Math.round(+t.value||0));
@@ -956,9 +1051,10 @@ async function refresh(){
   products.forEach(p => { S.capacity[p.code] = p.pairs_per_day; S.committed[p.code] = p.committed; });
   S.stock = {}; stock.forEach(r => { S.stock[r.product_code] = {...r.sizes}; });
   S.orders = list.map(o => ({id:o.code, retailer:o.retailer_name, retailerPhone:o.retailer_phone, city:o.city || '-',
-    lang:o.language || 'WhatsApp', product:o.product_code, lines:Object.fromEntries(o.lines.map(l => [l.size, l.qty])),
-    status:STATUS_IN[o.status] || o.status, created:fmtTs(o.created_at), price:o.price_per_pair, due:fmtDay(o.due_date), _make:o.to_make,
-    reqPrice:o.requested_price, reqDate:fmtDay(o.requested_date)}));
+    lang:o.language || 'WhatsApp', status:STATUS_IN[o.status] || o.status, created:fmtTs(o.created_at), due:fmtDay(o.due_date),
+    reqDate:fmtDay(o.requested_date),
+    items:o.items.map(i => item(i.product_code, Object.fromEntries(i.lines.map(l => [l.size, l.qty])), i.price_per_pair,
+      {reqPrice:i.requested_price, status:i.status, reason:i.decline_reason || '', ready:i.reserved_ready, make:i.to_make}))}));
   S.audit = rows.map(a => ({t:fmtTs(a.ts), who:a.actor,
     text:(a.order_code ? a.order_code + ': ' : '') + (ACTION_TEXT[a.action] || a.action) + (a.detail ? ' · ' + a.detail : '')}));
   if (!S.orders.find(o => o.id === S.selected)) S.selected = S.orders[0] ? S.orders[0].id : null;
@@ -967,6 +1063,7 @@ async function refresh(){
 
 async function loadDetail(code){
   const d = await api('GET', '/api/orders/' + encodeURIComponent(code));
+  const o = S.orders.find(x => x.id === d.code); if (o) o.feas = d.feasibility || null;  // ready / to make per design
   const out = (d.messages || []).filter(m => m.direction === 'out' && m.phone === d.retailer_phone);
   S.lastMsg = out.length ? {id:d.code, text:out[out.length - 1].body} : null;
 }
@@ -1013,7 +1110,8 @@ async function liveSignup(body, err){
 
 async function liveAction(a, o){
   const act = a.dataset.act;
-  if (act === 'counter'){ S.counterOpen = !S.counterOpen; render(); return; }
+  if (act === 'counter'){ S.counterOpen = !S.counterOpen; S.declineMark = null; render(); return; }
+  if (act === 'declineLine'){ S.counterOpen = true; S.declineMark = a.dataset.code; render(); return; }
   if (act === 'logout'){ const t = TOKEN; endSession('login');   // end it on the server too
     if (t) fetch('/auth/logout', {method:'POST', headers:{Authorization:'Bearer ' + t}}).catch(() => {}); return; }
   a.disabled = true;
@@ -1027,16 +1125,16 @@ async function liveAction(a, o){
     } else if (act === 'reject'){
       await api('POST', `/api/orders/${o.id}/reject`, {reason:''}); msg = `${o.id} declined`;
     } else if (act === 'sendCounter'){
-      const d = document.getElementById('cd').value, p = Math.round(+document.getElementById('cp').value);
-      if (!d || !p || p < 1){ toast('Enter a date and a price first'); a.disabled = false; return; }
-      await api('POST', `/api/orders/${o.id}/counter`, {due_date:d, price_per_pair:p}); msg = 'Counter offer sent to the shop';
+      const c = readCounter(o);
+      if (c.error){ toast(c.error); a.disabled = false; return; }
+      await api('POST', `/api/orders/${o.id}/counter`, c.body); msg = 'Counter offer sent to the shop';
     } else if (act === 'retailerAccept' || act === 'retailerDecline'){
       await api('POST', `/api/demo/orders/${o.id}/retailer-reply`, {accept:act === 'retailerAccept'});
       msg = act === 'retailerAccept' ? `${o.id} confirmed` : `${o.id} cancelled`;
     } else if (act === 'advance'){
       await api('POST', `/api/orders/${o.id}/advance`, {to:a.dataset.to}); msg = `${o.id}: ${statusLabel(a.dataset.to)}`;
     }
-    S.counterOpen = false;
+    S.counterOpen = false; S.declineMark = null;
     await refresh();
     if (msg) toast(msg);
   } catch (e){

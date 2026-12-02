@@ -48,7 +48,7 @@ from app import seed as seed_mod  # noqa: E402
 from app.agents import sales  # noqa: E402
 from app.core import config  # noqa: E402
 from app.core.db import engine  # noqa: E402
-from app.core.models import Maker, Order, OrderLine, OrderStatus, Product, Retailer, Stock  # noqa: E402
+from app.core.models import Maker, Order, OrderStatus, Product, Retailer, Stock  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services import orders  # noqa: E402
 from app.whatsapp import messages as i18n  # noqa: E402
@@ -75,7 +75,15 @@ def language_of(text: str) -> str:
 
 
 def snapshot(s: Session) -> dict:
-    return {o.code: (o.status, o.price_per_pair, o.due_date) for o in s.exec(select(Order))}
+    """Each order's status, date and lines (price and status of each design): any change shows up."""
+    return {
+        o.code: (
+            o.status,
+            o.due_date,
+            tuple((ln.product.code, ln.item.price_per_pair, ln.item.status) for ln in orders.lines_of(s, o)),
+        )
+        for o in s.exec(select(Order))
+    }
 
 
 def newest_order(s: Session):
@@ -83,17 +91,32 @@ def newest_order(s: Session):
 
 
 def order_fields(s: Session, o: Order) -> dict:
-    p = s.get(Product, o.product_id)
+    """An order's fields for the checks. An order has a line per design: design = the codes of the designs
+    still in it ("classic+paytan"), price_per_pair = the first one's price, lines = each design's details."""
+    every = orders.lines_of(s, o)
+    live = [ln for ln in every if ln.active]
     return {
         "code": o.code,
         "maker": s.get(Maker, o.maker_id).name,
-        "design": p.code,
+        "design": "+".join(ln.product.code for ln in live),
+        "designs": len(live),
+        "declined": [ln.product.code for ln in every if not ln.active],
+        "lines": {
+            ln.product.code: {
+                "pairs": ln.pairs,
+                "price_per_pair": ln.item.price_per_pair,
+                "requested_price": ln.item.requested_price,
+                "status": ln.item.status.value,
+            }
+            for ln in every
+        },
         "status": o.status.value,
-        "price_per_pair": o.price_per_pair,
-        "total_pairs": sum(ln.qty for ln in s.exec(select(OrderLine).where(OrderLine.order_id == o.id))),
+        "price_per_pair": live[0].item.price_per_pair if live else None,
+        "total_pairs": sum(ln.pairs for ln in live),
+        "total_price": sum(ln.total for ln in live),
         "proposed_date": o.proposed_date.isoformat() if o.proposed_date else None,
         "due_date": o.due_date.isoformat() if o.due_date else None,
-        "requested_price": o.requested_price,
+        "requested_price": next((ln.item.requested_price for ln in live if ln.item.requested_price), None),
         "requested_date": o.requested_date.isoformat() if o.requested_date else None,
         "retailer_phone": o.retailer_phone,
     }
@@ -115,6 +138,13 @@ def product_of(s: Session, maker: str, design: str) -> Product:
 
 
 # ---------- checks ----------
+
+
+def same(got, want) -> bool:
+    """Equal; for a dict (lines), only the keys the scenario names are compared."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        return all(k in got and same(got[k], v) for k, v in want.items())
+    return got == want
 
 
 def fill(text, last: str | None, names: dict):
@@ -164,7 +194,8 @@ def check_step(
                 continue
             got = order_fields(s, o)
             for f, want in exp[key].items():
-                out.append((got.get(f) == want, f"{got.get('code', 'order')}.{f}: expected {want}, got {got.get(f)}"))
+                ok = same(got.get(f), want)
+                out.append((ok, f"{got.get('code', 'order')}.{f}: expected {want}, got {got.get(f)}"))
     for code, want in (exp.get("status") or {}).items():
         if "{last}" in code and not last:
             out.append((False, "status: no order created in this scenario to check"))
@@ -186,7 +217,7 @@ def check_step(
             continue
         got = order_fields(s, o)
         for f, want in fields.items():
-            out.append((got.get(f) == want, f"{code}.{f}: expected {want}, got {got.get(f)}"))
+            out.append((same(got.get(f), want), f"{code}.{f}: expected {want}, got {got.get(f)}"))
     if "retailer" in exp:
         want = dict(exp["retailer"])
         phone = PHONES[want.pop("from")]
@@ -259,14 +290,20 @@ def setup_order(client: TestClient, spec: dict, phones: dict) -> str:
     name, city, lang = SHOPS[shop]
     with Session(engine) as s:
         m = maker_by_name(s, spec["maker"])
+    sizes = lambda d: [{"size": int(k), "qty": v} for k, v in d.items()]  # noqa: E731
+    items = [
+        {"product_code": i["design"], "lines": sizes(i["lines"]), "requested_price": i.get("requested_price")}
+        for i in spec.get("items", [])
+    ]
     body = {
         "maker_id": m.id,
-        "product_code": spec["design"],
+        "product_code": spec.get("design"),
+        "items": items,
         "retailer_name": name,
         "retailer_phone": phones[shop],
         "city": city,
         "language": lang,
-        "lines": [{"size": int(k), "qty": v} for k, v in spec["lines"].items()],
+        "lines": sizes(spec.get("lines", {})),
         "requested_price": spec.get("requested_price"),
         "requested_date": spec.get("requested_date"),
         "retailer_request": spec.get("retailer_request", ""),
@@ -278,11 +315,19 @@ def setup_order(client: TestClient, spec: dict, phones: dict) -> str:
     status = spec.get("status", "awaiting_maker")
     with Session(engine) as s:
         o = orders.get_by_code(s, code)
-        if status == "counter_offered":
+        countered = any(spec.get(k) for k in ("counter_date", "counter_price", "counter_prices", "counter_decline"))
+        if status == "counter_offered" or (countered and status != "awaiting_maker"):
             d = spec.get("counter_date")
-            orders.counter(s, o, date.fromisoformat(d) if d else None, spec.get("counter_price"))
-        elif status != "awaiting_maker":
-            orders.approve(s, o)
+            orders.counter(
+                s,
+                o,
+                date.fromisoformat(d) if d else None,
+                spec.get("counter_price"),
+                prices=spec.get("counter_prices"),
+                decline=spec.get("counter_decline"),
+            )
+        if status not in ("awaiting_maker", "counter_offered"):
+            orders.approve(s, o, actor="Retailer" if countered else "Maker")  # after a counter: the shop said yes
             for step in ("in_production", "ready", "delivered"):
                 if o.status.value == status:
                     break
@@ -374,7 +419,7 @@ EXPECT_KEYS = {
 }  # fmt: skip
 SETUP_KEYS = {
     "maker", "design", "lines", "from", "requested_price", "requested_date", "retailer_request", "status",
-    "counter_price", "counter_date", "as",
+    "counter_price", "counter_date", "counter_prices", "counter_decline", "items", "as",
 }  # fmt: skip
 
 

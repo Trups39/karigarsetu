@@ -26,7 +26,19 @@ class FeasibilityIn(BaseModel):
     lines: list[Line]
 
 
-class OrderIn(FeasibilityIn):
+class ItemIn(BaseModel):
+    product_code: str
+    lines: list[Line]
+    requested_price: int | None = None
+
+
+class OrderIn(BaseModel):
+    """One design (product_code + lines) or several (items)."""
+
+    maker_id: int
+    product_code: str | None = None
+    lines: list[Line] = []
+    items: list[ItemIn] = []
     retailer_name: str
     retailer_phone: str
     city: str = ""
@@ -54,24 +66,31 @@ def internal_feasibility(body: FeasibilityIn, session: Session = Depends(get_ses
 
 @router.post("/internal/orders")
 def internal_create_order(body: OrderIn, session: Session = Depends(get_session)):
-    lines: dict[int, int] = {}
-    for ln in body.lines:
-        lines[ln.size] = lines.get(ln.size, 0) + ln.qty
+    def sizes(lines: list[Line]) -> dict[int, int]:
+        out: dict[int, int] = {}
+        for ln in lines:
+            out[ln.size] = out.get(ln.size, 0) + ln.qty
+        return out
+
+    items = [orders.ItemIn(i.product_code, sizes(i.lines), i.requested_price) for i in body.items]
+    if body.product_code:
+        items.insert(0, orders.ItemIn(body.product_code, sizes(body.lines), body.requested_price))
     o, f = orders.create(
         session,
         maker_id=body.maker_id,
-        product_code=body.product_code,
-        lines=lines,
+        items=items,
         retailer_name=body.retailer_name,
         retailer_phone=clean_phone(body.retailer_phone),
         city=body.city,
         language=body.language,
         source_text=body.source_text,
         retailer_request=body.retailer_request,
-        requested_price=body.requested_price,
         requested_date=body.requested_date,
     )
-    return {"order": order_view(session, o), "feasibility": f.as_dict()}
+    # one design: its feasibility as before; several: per design plus the order's ready / to make / earliest date
+    per = list(f.values())
+    feas = per[0] if len(per) == 1 else orders.feasibility_of(session, o)
+    return {"order": order_view(session, o), "feasibility": feas}
 
 
 @router.post("/internal/orders/{code}/retailer-reply")

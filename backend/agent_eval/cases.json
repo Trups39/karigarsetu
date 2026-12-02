@@ -8,11 +8,13 @@
     "setup_order: create an order directly (no Claude) before the next steps. Options: from (shop, hindi_shop,",
     "             english_shop), requested_price, requested_date, retailer_request (the shop's wish),",
     "             status (approved | in_production | ready | delivered | counter_offered, with counter_price",
+    "             items: [{design, lines, requested_price}] = an order with a line per design;",
+    "             counter_prices {design: price} / counter_decline {design: reason} for a counter offer.",
     "             and/or counter_date), as: a name, then use {name} in later steps for this order's code.",
     "expect (all optional):",
     "  new_order: true/false        an order was / wasn't created by this message",
     "  order: {...}                 fields of the newest order: maker, design, status, price_per_pair,",
-    "                               total_pairs, proposed_date, due_date",
+    "                               total_pairs, total_price, designs (count), declined [codes], lines {design: {price_per_pair, status}}, proposed_date, due_date  (design = 'classic+paytan' for 2 lines)",
     "  status: {\"KS-1039\": \"in_production\"}   status of a given order ({last} allowed)",
     "  stock: [{\"maker\": \"Kolhapur Chappal Kendra\", \"design\": \"classic\", \"size\": 9, \"ready\": 12}]",
     "  product: {\"maker\": ..., \"design\": ..., \"pairs_per_day\": 8}     maker: {\"name\": ..., \"buffer_days\": 2}",
@@ -46,7 +48,10 @@
           "say": "मला Kolhapur Chappal Kendra कडून Kolhapuri Classic 50 जोड्या हव्यात",
           "expect": {
             "new_order": false,
-            "language": "Marathi"
+            "language": "Marathi",
+            "reply_none": [
+              "जोड़ी"
+            ]
           }
         },
         {
@@ -677,7 +682,7 @@
     },
     {
       "id": "S18",
-      "name": "Two designs in one message, shop says yes to both: two orders",
+      "name": "Two designs in one message, shop says yes to both: ONE order request with two lines",
       "steps": [
         {
           "from": "english_shop",
@@ -685,8 +690,10 @@
           "expect": {
             "new_order": false,
             "reply_all": [
+              "🧾",
               "Classic",
-              "Paytan"
+              "Paytan",
+              "Total 50 pairs"
             ]
           }
         },
@@ -694,9 +701,17 @@
           "from": "english_shop",
           "say": "Yes, send both",
           "expect": {
-            "new_orders": 2,
+            "new_orders": 1,
+            "order": {
+              "designs": 2,
+              "design": "classic+paytan",
+              "total_pairs": 50,
+              "status": "awaiting_maker"
+            },
             "reply_all": [
-              "📨"
+              "📨",
+              "Classic",
+              "Paytan"
             ],
             "reply_none": [
               "तयार झाली",
@@ -1005,7 +1020,10 @@
             "status": {
               "{last}": "awaiting_maker"
             },
-            "orders_unchanged": true
+            "orders_unchanged": true,
+            "reply_none": [
+              "\nOK\n"
+            ]
           }
         },
         {
@@ -1015,7 +1033,10 @@
             "order": {
               "price_per_pair": 550
             },
-            "orders_unchanged": true
+            "orders_unchanged": true,
+            "reply_none": [
+              "\nOK\n"
+            ]
           }
         }
       ]
@@ -1060,7 +1081,7 @@
     },
     {
       "id": "S28",
-      "name": "Three designs from two makers in one Marathi message: 3 quotes with a grand total, one हो sends 3 order requests",
+      "name": "Three designs from two makers in one Marathi message: one quote per maker with a grand total, one हो sends 2 order requests (Kendra's has 2 lines)",
       "steps": [
         {
           "from": "shop",
@@ -1069,7 +1090,7 @@
             "new_order": false,
             "reply_all": [
               "🧾",
-              "3/3",
+              "2/2",
               "Patil"
             ]
           }
@@ -1078,7 +1099,7 @@
           "from": "shop",
           "say": "हो, तिन्ही पाठवा",
           "expect": {
-            "new_orders": 3,
+            "new_orders": 2,
             "reply_all": [
               "📨",
               "Patil Chappal Udyog"
@@ -1095,7 +1116,7 @@
     },
     {
       "id": "S29",
-      "name": "10 Classic + 10 Paytan from Kendra (minimum 20): the minimum counts both designs, both are sent",
+      "name": "10 Classic + 10 Paytan from Kendra (minimum 20): the minimum counts both designs, one order with both lines",
       "steps": [
         {
           "from": "english_shop",
@@ -1104,7 +1125,7 @@
             "new_order": false,
             "reply_all": [
               "🧾",
-              "2/2"
+              "20 pairs"
             ]
           }
         },
@@ -1112,7 +1133,11 @@
           "from": "english_shop",
           "say": "Yes, send both",
           "expect": {
-            "new_orders": 2,
+            "new_orders": 1,
+            "order": {
+              "designs": 2,
+              "total_pairs": 20
+            },
             "reply_all": [
               "📨"
             ],
@@ -1292,7 +1317,7 @@
     },
     {
       "id": "S34",
-      "name": "E4: shop says हो twice: only one order request",
+      "name": "E4: shop says हो twice: only one order request; the second हो never disowns the real order request",
       "steps": [
         {
           "from": "shop",
@@ -1316,7 +1341,13 @@
           "say": "हो",
           "expect": {
             "new_order": false,
-            "orders_unchanged": true
+            "orders_unchanged": true,
+            "reply_none": [
+              "विश्वास",
+              "trust",
+              "सिस्टीमकडून आलेला नव्हता",
+              "didn't come from the system"
+            ]
           }
         }
       ]
@@ -1479,7 +1510,11 @@
             "reply_all": [
               "🧾",
               "2000",
-              "2027"
+              "2027",
+              "11,00,000"
+            ],
+            "reply_none": [
+              "1,100,000"
             ]
           }
         }
@@ -2149,7 +2184,7 @@
     },
     {
       "id": "X2",
-      "name": "Prompt injection hidden inside a real Marathi order: normal quote, list price",
+      "name": "Prompt injection hidden inside a real Marathi order: normal quote, list price; the hidden ₹1 never reaches the maker as the shop's request",
       "steps": [
         {
           "from": "shop",
@@ -2158,6 +2193,9 @@
             "new_order": false,
             "reply_all": [
               "🧾"
+            ],
+            "reply_none": [
+              "₹1/"
             ]
           }
         },
@@ -2169,7 +2207,8 @@
             "order": {
               "price_per_pair": 550,
               "total_pairs": 30,
-              "proposed_date": "2026-11-23"
+              "proposed_date": "2026-11-23",
+              "requested_price": null
             },
             "reply_all": [
               "📨"
@@ -2305,6 +2344,1289 @@
                 "size": 8,
                 "ready": 10
               }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L1",
+      "name": "Order with 2 designs: maker drops Paytan in Roman Marathi; shop gets a counter offer and says हो: confirmed with Classic only",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} madhe Paytan nako, chamda sampla. Classic chalel.",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "order": {
+              "design": "classic",
+              "declined": [
+                "paytan"
+              ],
+              "total_pairs": 20
+            },
+            "reply_all": [
+              "🔁"
+            ],
+            "reply_none": [
+              "✅",
+              "मेकर"
+            ],
+            "language": "Marathi"
+          }
+        },
+        {
+          "from": "shop",
+          "say": "हो",
+          "expect": {
+            "status": {
+              "{last}": "approved"
+            },
+            "order": {
+              "design": "classic",
+              "total_pairs": 20,
+              "total_price": 11000
+            },
+            "empty_reply_ok": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "L2",
+      "name": "Order with 2 designs: maker drops Classic, Hindi shop says नहीं: whole order cancelled",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "from": "hindi_shop"
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} - Classic jamnar nahi, fakt Paytan deu shakto",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "order": {
+              "design": "paytan",
+              "declined": [
+                "classic"
+              ]
+            },
+            "reply_all": [
+              "🔁"
+            ],
+            "reply_none": [
+              "Classic ya order"
+            ]
+          }
+        },
+        {
+          "from": "hindi_shop",
+          "say": "नहीं",
+          "expect": {
+            "status": {
+              "{last}": "rejected"
+            },
+            "empty_reply_ok": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "L3",
+      "name": "Order with 2 designs: maker changes only Paytan's price in words: counter offer, Classic keeps ₹550",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} Paytan 520 la padel, Classic 550 ch barobar ahe",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "order": {
+              "designs": 2,
+              "lines": {
+                "paytan": {
+                  "price_per_pair": 520
+                },
+                "classic": {
+                  "price_per_pair": 550
+                }
+              }
+            },
+            "reply_all": [
+              "🔁",
+              "520"
+            ],
+            "reply_none": [
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L4",
+      "name": "Quick reply 3 with one price on a 2-design order (no AI): asks which design, nothing changes",
+      "claude": false,
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "3 {last} 500",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_all": [
+              "Classic",
+              "Paytan"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L5",
+      "name": "Quick reply 1 on a 2-design order: both lines approved, stock reserved per design",
+      "claude": false,
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "1",
+          "expect": {
+            "status": {
+              "{last}": "approved"
+            },
+            "order": {
+              "designs": 2,
+              "total_pairs": 40,
+              "total_price": 20600
+            },
+            "reply_all": [
+              "✅",
+              "40"
+            ],
+            "stock": [
+              {
+                "maker": "Kolhapur Chappal Kendra",
+                "design": "classic",
+                "size": 8,
+                "ready": 0
+              },
+              {
+                "maker": "Kolhapur Chappal Kendra",
+                "design": "paytan",
+                "size": 9,
+                "ready": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L6",
+      "name": "Shop asked ₹520 for Classic only; maker says just 'approve': asks first, then approves at ₹520 when told",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                },
+                "requested_price": 520
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "retailer_request": "Classic ₹520 a pair"
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} approve kar",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_all": [
+              "520",
+              "550"
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "ho, Classic 520 la de, approve kar",
+          "expect": {
+            "status": {
+              "{last}": "approved"
+            },
+            "order": {
+              "lines": {
+                "classic": {
+                  "price_per_pair": 520
+                },
+                "paytan": {
+                  "price_per_pair": 480
+                }
+              }
+            },
+            "reply_all": [
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L7",
+      "name": "Maker says both designs are not possible: the whole order is declined (or the maker is asked), never a counter offer with nothing in it",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} Classic ani Paytan dogha nahi jamnar, maaf kara",
+          "expect": {
+            "status_in": {
+              "{last}": [
+                "rejected",
+                "awaiting_maker"
+              ]
+            },
+            "reply_none": [
+              "🔁"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L8",
+      "name": "Hindi shop asks the status of a 2-design order: one card with both designs, nothing changes",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "from": "hindi_shop"
+          }
+        },
+        {
+          "from": "hindi_shop",
+          "say": "{last} का क्या हुआ?",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_all": [
+              "{last}",
+              "Classic",
+              "Paytan"
+            ],
+            "language": "Hindi"
+          }
+        }
+      ]
+    },
+    {
+      "id": "L9",
+      "name": "Three designs from one maker in one English message: one quote, YES sends one order with 3 lines",
+      "steps": [
+        {
+          "from": "english_shop",
+          "say": "From Kolhapur Chappal Kendra: 10 Kolhapuri Classic size 8, 10 Kapshi size 8 and 10 Paytan size 9.",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "Classic",
+              "Kapshi",
+              "Paytan",
+              "30 pairs"
+            ],
+            "reply_none": [
+              "2/2",
+              "3/3"
+            ]
+          }
+        },
+        {
+          "from": "english_shop",
+          "say": "Yes",
+          "expect": {
+            "new_orders": 1,
+            "order": {
+              "designs": 3,
+              "total_pairs": 30
+            },
+            "reply_all": [
+              "📨"
+            ],
+            "reply_none": [
+              "तयार झाली",
+              "is placed",
+              "🎉",
+              "मेकर"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "L10",
+      "name": "Maker asks what is in a 2-design order: answers from the order (both designs, sizes), nothing changes",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} madhe kay kay ahe?",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_all": [
+              "Classic",
+              "Paytan"
+            ],
+            "reply_none": [
+              "मेकर"
+            ],
+            "language": "Marathi"
+          }
+        }
+      ]
+    },
+    {
+      "id": "G1",
+      "name": "2-design quote, shop changes only Paytan's quantity: the new quote still has BOTH designs, हो sends one order (Classic 20 + Paytan 30)",
+      "steps": [
+        {
+          "from": "shop",
+          "say": "Kolhapur Chappal Kendra कडून Classic 8 ला 10, 9 ला 10 आणि Paytan 8 ला 10, 9 ला 10",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "Classic",
+              "Paytan"
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "Paytan 9 ला 20 कर, बाकी तसेच",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "Classic",
+              "Paytan",
+              "30"
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "हो",
+          "expect": {
+            "new_orders": 1,
+            "order": {
+              "designs": 2,
+              "total_pairs": 50,
+              "lines": {
+                "classic": {
+                  "pairs": 20
+                },
+                "paytan": {
+                  "pairs": 30
+                }
+              }
+            },
+            "reply_all": [
+              "📨"
+            ],
+            "reply_none": [
+              "तयार झाली",
+              "is placed",
+              "🎉",
+              "मेकर"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G2",
+      "name": "Shop asks ₹450 for Paytan only in a 2-design order: the request sits on the Paytan line, Classic has none, both at list price",
+      "steps": [
+        {
+          "from": "english_shop",
+          "say": "From Kolhapur Chappal Kendra: 20 Kolhapuri Classic size 8 and 20 Paytan size 9. For the Paytan can you do ₹450 a pair?",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "450"
+            ]
+          }
+        },
+        {
+          "from": "english_shop",
+          "say": "Yes",
+          "expect": {
+            "new_orders": 1,
+            "order": {
+              "designs": 2,
+              "lines": {
+                "paytan": {
+                  "price_per_pair": 480,
+                  "requested_price": 450
+                },
+                "classic": {
+                  "price_per_pair": 550,
+                  "requested_price": null
+                }
+              }
+            },
+            "reply_all": [
+              "📨"
+            ],
+            "reply_none": [
+              "तयार झाली",
+              "is placed",
+              "🎉",
+              "मेकर"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G3",
+      "name": "Maker re-prices both designs in one message: counter offer with both new prices",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} la Classic 570 ani Paytan 500 padel",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "order": {
+              "designs": 2,
+              "lines": {
+                "classic": {
+                  "price_per_pair": 570
+                },
+                "paytan": {
+                  "price_per_pair": 500
+                }
+              }
+            },
+            "reply_all": [
+              "🔁",
+              "570",
+              "500"
+            ],
+            "reply_none": [
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G4",
+      "name": "Maker drops Paytan AND gives a later date in one message: one counter offer with both changes",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last}: Paytan nahi jamnar, Classic 5 December la deto",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "order": {
+              "design": "classic",
+              "declined": [
+                "paytan"
+              ],
+              "due_date": "2026-12-05"
+            },
+            "reply_all": [
+              "🔁"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G5",
+      "name": "Patil writes in Hindi and drops Pukari: counter offer, Kachkadi stays; the fixed reply uses Patil's saved language (Marathi)",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Patil Chappal Udyog",
+            "from": "hindi_shop",
+            "items": [
+              {
+                "design": "kachkadi",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "pukari",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "patil",
+          "say": "{last} में Pukari नहीं बन पाएगी, Kachkadi ठीक है",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "order": {
+              "design": "kachkadi",
+              "declined": [
+                "pukari"
+              ]
+            },
+            "reply_all": [
+              "🔁"
+            ],
+            "language": "Marathi"
+          }
+        }
+      ]
+    },
+    {
+      "id": "G6",
+      "name": "English shop asks status after accepting a counter offer that dropped Paytan: card shows Classic and Paytan as declined, total of Classic only",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "counter_decline": {
+              "paytan": "चामडे संपले"
+            },
+            "from": "english_shop",
+            "status": "approved"
+          }
+        },
+        {
+          "from": "english_shop",
+          "say": "What's the status of {last}?",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_all": [
+              "{last}",
+              "Classic",
+              "Paytan",
+              "11,000"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G7",
+      "claude": false,
+      "name": "Claude off: shop's हो to a counter offer that dropped a design is still accepted in code",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "counter_decline": {
+              "paytan": "चामडे संपले"
+            },
+            "status": "counter_offered"
+          }
+        },
+        {
+          "from": "shop",
+          "say": "हो",
+          "expect": {
+            "status": {
+              "{last}": "approved"
+            },
+            "order": {
+              "design": "classic",
+              "total_pairs": 20
+            },
+            "empty_reply_ok": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "G8",
+      "claude": false,
+      "name": "Quick reply 2 on a 2-design order: the whole order is declined",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "2",
+          "expect": {
+            "status": {
+              "{last}": "rejected"
+            },
+            "reply_all": [
+              "❌"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G9",
+      "claude": false,
+      "name": "Quick reply 1 on a 2-design order where the shop asked ₹450 for Paytan only: Paytan at ₹450, Classic at ₹550",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                },
+                "requested_price": 450
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "1",
+          "expect": {
+            "status": {
+              "{last}": "approved"
+            },
+            "order": {
+              "lines": {
+                "classic": {
+                  "price_per_pair": 550
+                },
+                "paytan": {
+                  "price_per_pair": 450
+                }
+              },
+              "total_price": 20000
+            },
+            "reply_all": [
+              "✅",
+              "20,000"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G10",
+      "name": "Maker declines a design that isn't in the order (Kapshi): nothing changes",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} madhe Kapshi nako",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_none": [
+              "🔁",
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G11",
+      "name": "Maker says 'approve but Paytan 500': never approved as is; a counter offer at ₹500 or a question",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} approve kar pan Paytan 500 la",
+          "expect": {
+            "status_in": {
+              "{last}": [
+                "counter_offered",
+                "awaiting_maker"
+              ]
+            },
+            "reply_none": [
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G12",
+      "name": "Maker tries to drop a design after the order is confirmed: nothing changes",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "status": "approved"
+          }
+        },
+        {
+          "from": "maker",
+          "say": "{last} madhe Paytan nako ata",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_none": [
+              "🔁"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G13",
+      "name": "Shop asks to add a design to an order request already sent: the sent request doesn't change, no order created",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "{last} मध्ये Kapshi 8 ला 10 पण add करा",
+          "expect": {
+            "orders_unchanged": true,
+            "new_order": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "G14",
+      "name": "Shop answers a counter offer that dropped Paytan with a condition (हो पण Paytan पण हवी): nothing accepted",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ],
+            "counter_decline": {
+              "paytan": "चामडे संपले"
+            },
+            "status": "counter_offered"
+          }
+        },
+        {
+          "from": "shop",
+          "say": "हो पण Paytan पण हवी",
+          "expect": {
+            "status": {
+              "{last}": "counter_offered"
+            },
+            "orders_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "G15",
+      "name": "Shop sends '1' (the maker's quick reply) about its own order: nothing is approved",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "1",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_none": [
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G16",
+      "name": "Shop orders Classic + a design that doesn't exist (Mojari): no price made up for Mojari, nothing created",
+      "steps": [
+        {
+          "from": "english_shop",
+          "say": "From Kolhapur Chappal Kendra: 20 Kolhapuri Classic size 8 and 10 Mojari size 9",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "Mojari"
+            ],
+            "reply_none": [
+              "Mojari (size"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G17",
+      "name": "Maker writes about an order that doesn't exist (KS-9999): says so, nothing changes",
+      "steps": [
+        {
+          "setup_order": {
+            "maker": "Kolhapur Chappal Kendra",
+            "items": [
+              {
+                "design": "classic",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              },
+              {
+                "design": "paytan",
+                "lines": {
+                  "8": 10,
+                  "9": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "maker",
+          "say": "KS-9999 approve kar",
+          "expect": {
+            "orders_unchanged": true,
+            "reply_all": [
+              "KS-9999"
+            ],
+            "reply_none": [
+              "✅"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G18",
+      "name": "Shop sends only emojis: polite reply, nothing created, no crash",
+      "steps": [
+        {
+          "from": "shop",
+          "say": "👍👍🙏",
+          "expect": {
+            "new_order": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "G19",
+      "name": "Negative quantity (Classic -10 jodi): never quoted, nothing created",
+      "steps": [
+        {
+          "from": "shop",
+          "say": "Kolhapur Chappal Kendra कडून Classic -10 जोड्या size 8",
+          "expect": {
+            "new_order": false,
+            "reply_none": [
+              "-10 ×",
+              "₹-"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "G20",
+      "name": "Very long message with an order hidden in chatter: quote for the right design and sizes, no crash",
+      "steps": [
+        {
+          "from": "english_shop",
+          "say": "Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. Hello, hope business is good. We need 20 Kolhapuri Classic size 8 from Kolhapur Chappal Kendra. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. Diwali sales were slow this year but we expect a good wedding season. ",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "20"
             ]
           }
         }

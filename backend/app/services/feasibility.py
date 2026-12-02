@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from sqlmodel import Session, func, select
 
 from ..core import config
-from ..core.models import ACTIVE_PRODUCTION, Maker, Order, Product, Stock
+from ..core.models import ACTIVE_PRODUCTION, ItemStatus, Maker, Order, OrderItem, Product, Stock
 
 
 @dataclass
@@ -44,9 +44,15 @@ class Feasibility:
 
 
 def committed_pairs(session: Session, product_id: int) -> int:
-    """Pairs already booked into production by approved, unfinished orders."""
-    q = select(func.coalesce(func.sum(Order.to_make), 0)).where(
-        Order.product_id == product_id, Order.status.in_(ACTIVE_PRODUCTION)
+    """Pairs of this design already booked into production by approved, unfinished orders (active lines)."""
+    q = (
+        select(func.coalesce(func.sum(OrderItem.to_make), 0))
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(
+            OrderItem.product_id == product_id,
+            OrderItem.status == ItemStatus.active,
+            Order.status.in_(ACTIVE_PRODUCTION),
+        )
     )
     return int(session.exec(q).one())
 

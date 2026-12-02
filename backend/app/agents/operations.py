@@ -17,7 +17,7 @@ from ..core.models import Maker, Order, OrderStatus, Product, Stock
 from ..services import audit, feasibility, inventory, orders
 from ..whatsapp import messages as i18n
 from ..whatsapp import replies
-from .base import run_agent_loop
+from .base import remember_sent, run_agent_loop
 
 SYSTEM = """You are the operations assistant for {maker} ({place}) on KarigarSetu, on WhatsApp.
 The maker uses you to manage bulk orders from retailers, ready stock and production capacity.
@@ -31,10 +31,22 @@ Rules:
 - Never show technical words like tool names or status codes (awaiting_maker, in_production); say them plainly
   (e.g. "मंजुरीची वाट", "बनवणे सुरू आहे"). Order codes like KS-1041 are fine.
 - Words (use exactly these): a new order from a shop is an order request (ऑर्डर विनंती / ऑर्डर अनुरोध) until the
-  maker approves it; then it is confirmed (कन्फर्म). A different price or date sent to the shop is a counter offer
-  (काउंटर ऑफर, tool propose_change). Stages after that: being made (बनवणे सुरू आहे), ready to ship
+  maker approves it; then it is confirmed (कन्फर्म). A different price or date, or a design taken out, sent to the
+  shop is a counter offer (काउंटर ऑफर, tool propose_change).
+- An order can have several designs (lines). Approving approves all of them. To drop one design ("Paytan nako,
+  chamda sampla") use propose_change with decline=[{{design, reason}}]; to change one design's price use
+  prices=[{{design, price_per_pair}}]. The shop is then asked to accept the rest. Declining every design means
+  declining the whole order: use reject_order. A price said about a pending order ("KS-1041 Paytan 520 la padel")
+  is for that order (propose_change prices), not the design's list price (set_price is only when the maker says
+  it's their new price for all orders). Stages after that: being made (बनवणे सुरू आहे), ready to ship
   (पाठवण्यासाठी तयार), delivered (पोहोचवली). Say "shop" (दुकान), not retailer.
 - Don't explain your reasoning and never show calculations ("6+8+9 = 23"); just say the result.
+- Write numbers with English digits and amounts with commas as ₹11,000 (like the fixed messages), also in
+  Marathi and Hindi.
+- "[System note, ...]" shows a fixed message the system sent the maker after your reply (you did not write
+  it). It is real and correct: never take it back or say it was a mistake.
+- Write Marathi and Hindi in Devanagari script, even when the maker types in English letters.
+- A decline reason is shown to the shop: write it in a few words in the shop's language (shop_language).
 - In Marathi say "जोड्या" for pairs (one pair = "जोडी").
 - Always check with the tools first (list_orders / get_order). Never rely on what was said earlier in the chat:
   orders, stock and statuses may have changed since.
@@ -52,7 +64,7 @@ Rules:
 - Dates: turn "5 December" or "पुढच्या सोमवारी" into YYYY-MM-DD, using today's date. Assume the next upcoming date.
 - Approving with a different delivery date is fine. A different price is a counter offer the shop must accept:
   use propose_change, not approve_order.
-- If an order has shop_requested_price, approving gives the shop that price. Only set accept_shop_price=true when
+- If a design in the order has shop_requested_price, approving gives the shop that price. Only set accept_shop_price=true when
   the maker clearly accepted the shop's price ("dukandarachi 500 chi offer manya"). If the maker just says
   "approve" without mentioning the price, ask first: approve at the shop's price, or send a counter offer at the
   list price? The code refuses approve_order on such an order without accept_shop_price=true.
@@ -113,13 +125,34 @@ TOOLS = [
     },
     {
         "name": "propose_change",
-        "description": "Send the retailer a counter-offer: new delivery date and/or price per pair.",
+        "description": (
+            "Send the shop a counter offer on a pending order request: a new delivery date, a new price for one or "
+            "more designs, and/or some designs taken out (the rest goes ahead). The shop must accept it."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "order_code": _order_code,
                 "due_date": {"type": "string", "format": "date"},
-                "price_per_pair": {"type": "integer"},
+                "price_per_pair": {"type": "integer", "description": "Only for an order with one design"},
+                "prices": {
+                    "type": "array",
+                    "description": "New price per pair for some designs",
+                    "items": {
+                        "type": "object",
+                        "properties": {"design": _product, "price_per_pair": {"type": "integer"}},
+                        "required": ["design", "price_per_pair"],
+                    },
+                },
+                "decline": {
+                    "type": "array",
+                    "description": "Designs the maker can't make for this order, with a short reason",
+                    "items": {
+                        "type": "object",
+                        "properties": {"design": _product, "reason": {"type": "string"}},
+                        "required": ["design"],
+                    },
+                },
                 "note": {"type": "string"},
             },
             "required": ["order_code"],
@@ -238,18 +271,28 @@ def _date(value: str | None) -> date | None:
 
 
 def _order_summary(session: Session, o: Order) -> dict:
-    p = session.get(Product, o.product_id)
     lines = orders.lines_of(session, o)
     return {
         "code": o.code,
         "status": o.status.value,
         "retailer": o.retailer_name,
+        "shop_language": o.language or "",
         "city": o.city,
-        "design": p.name,
-        "pairs": sum(lines.values()),
-        "sizes": lines,
-        "price_per_pair": o.price_per_pair,
-        "shop_requested_price": o.requested_price,
+        "designs": [
+            {
+                "design": ln.product.code,
+                "name": ln.product.name,
+                "sizes": ln.lines,
+                "pairs": ln.pairs,
+                "price_per_pair": ln.item.price_per_pair,
+                "shop_requested_price": ln.item.requested_price,
+                "status": ln.item.status.value,
+                "decline_reason": ln.item.decline_reason or None,
+            }
+            for ln in lines
+        ],
+        "total_pairs": orders.order_pairs(session, o),
+        "total_price": orders.order_total(session, o),
         "shop_requested_date": o.requested_date,
         "earliest_possible_date": o.proposed_date,
         "due_date": o.due_date,
@@ -283,25 +326,25 @@ def run_tool(session: Session, maker: Maker, name: str, args: dict, message: str
             o = orders.get_by_code(session, args["order_code"], maker.id)
             out = _order_summary(session, o)
             if o.status in (OrderStatus.awaiting_maker, OrderStatus.counter_offered):
-                out["feasibility"] = feasibility.check(
-                    session, session.get(Product, o.product_id), orders.lines_of(session, o)
-                ).as_dict()
+                out["feasibility"] = orders.feasibility_of(session, o)
             return out
         if name == "approve_order":
             o = orders.get_by_code(session, args["order_code"], maker.id)
-            if (
-                o.requested_price is not None
-                and o.requested_price != o.price_per_pair
-                and o.status == OrderStatus.awaiting_maker
-                and args.get("accept_shop_price") is not True
-            ):  # the KS-1041 lesson: never hand the shop a lower price the maker didn't clearly accept
+            asked = [
+                ln
+                for ln in orders.lines_of(session, o, active_only=True)
+                if ln.item.requested_price is not None and ln.item.requested_price != ln.item.price_per_pair
+            ]
+            if asked and o.status == OrderStatus.awaiting_maker and args.get("accept_shop_price") is not True:
+                # the KS-1041 lesson: never hand the shop a lower price the maker didn't clearly accept
                 return {
                     "error": "Not approved. The shop asked for a different price.",
-                    "ask_the_maker": (
-                        f"Approve at the shop's ₹{o.requested_price}/pair (approve_order with "
-                        f"accept_shop_price=true), or send a counter offer at ₹{o.price_per_pair}/pair "
-                        "(propose_change)?"
-                    ),
+                    "ask_the_maker": "; ".join(
+                        f"{ln.product.name}: shop's ₹{ln.item.requested_price}/pair or list ₹{ln.item.price_per_pair}"
+                        for ln in asked
+                    )
+                    + ". Approve at the shop's price (approve_order with accept_shop_price=true), or send a counter "
+                    "offer at the list price (propose_change)?",
                     **_order_summary(session, o),
                 }
             o = orders.approve(session, o, due_date=_date(args.get("due_date")))
@@ -325,6 +368,8 @@ def run_tool(session: Session, maker: Maker, name: str, args: dict, message: str
                 _date(args.get("due_date")),
                 args.get("price_per_pair"),
                 args.get("note", ""),
+                prices={p["design"]: p["price_per_pair"] for p in args.get("prices") or []},
+                decline={d["design"]: d.get("reason", "") for d in args.get("decline") or []},
             )
             _done(
                 maker,
@@ -446,6 +491,9 @@ def handle_maker_message(session: Session, maker: Maker, text: str) -> str:
             give_up=i18n.t("maker_agent_gave_up", maker.language),
             memory="ops",
         )
-        return "\n\n".join(_done_now.get(maker_id) or []) or reply
+        sent = "\n\n".join(_done_now.get(maker_id) or [])
+        if sent and sent != reply:
+            remember_sent(session, maker.phone, sent, memory="ops")
+        return sent or reply
     finally:
         _done_now.pop(maker_id, None)

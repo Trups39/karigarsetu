@@ -93,6 +93,8 @@ def _maker_reply(session: Session, maker: Maker, text: str) -> str:
         new_price = next((int(p) for p in parts[1:] if p.isdigit()), None)
         if not (new_date or new_price):
             return i18n.t("maker_change_help", lang, code=order.code)
+        if new_price and len(orders.lines_of(session, order, active_only=True)) > 1:
+            return replies.maker_which_design(session, order, lang)  # one price, several designs: which one?
         orders.counter(session, order, due_date=new_date, price_per_pair=new_price)
         return replies.safely(
             lambda: replies.maker_counter_sent(session, order, lang), replies.maker_stage(order, lang), "counter offer"

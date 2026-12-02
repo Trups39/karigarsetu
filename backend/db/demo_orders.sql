@@ -4,6 +4,8 @@
 -- These use Kapshi, Paytan and Pukari, never Classic, so the live demo order
 -- (Pune, Classic, 50 pairs) still comes out as 20 ready, 30 to make, 24 Nov.
 -- New orders continue numbering from the highest code here (KS-1041 next).
+-- Each order here has one design (product_id on the order); at start-up the app gives each one its
+-- order line (orderitem) automatically, so they show like any other order.
 --
 -- reserved_ready / to_make: pairs taken from stock / booked into production when the order
 -- was approved. Stock in seed.sql is what's left AFTER these reservations.

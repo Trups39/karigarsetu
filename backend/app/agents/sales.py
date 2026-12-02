@@ -19,7 +19,7 @@ from ..core.models import Maker, Order, OrderStatus, Product, Retailer, utcnow
 from ..services import feasibility, orders
 from ..whatsapp import messages as i18n
 from ..whatsapp import replies
-from .base import run_agent_loop
+from .base import remember_sent, run_agent_loop
 
 log = logging.getLogger("karigarsetu.agent")
 
@@ -29,6 +29,9 @@ the next such date (YYYY-MM-DD).
 
 Rules:
 - Reply in the retailer's language (Marathi, Hindi or English), short and friendly, like a WhatsApp message.
+  Write Marathi and Hindi in Devanagari script. In Marathi: जोडी / जोड्या (never the Hindi जोड़ी), and speak as
+  "मी … पाठवतो" (always the same voice). Numbers with English digits (size 8, 50 जोड्या), amounts with
+  commas: ₹11,000.
 - WhatsApp formatting only: *single stars* for bold, no **double stars**, no # headings, no tables.
 - Talk like a helpful shop assistant. Don't explain your reasoning or how you chose the maker or design;
   just say the result (e.g. "Kolhapuri Classic is made by Kolhapur Chappal Kendra, Kolhapur.").
@@ -50,10 +53,17 @@ Fixed messages (the system sends these; your text is NOT shown when a tool says 
   the numbers and the YES/NO question. Then just reply "OK". For two designs, call it once per design in the
   same message. Never call create_order in the same message as the quote.
 - Call create_order only after the retailer answers that quote with a yes (yes, ok, हो, होय, हां, ठीक है),
-  once per quoted design, with exactly the quoted maker, design and sizes. If they asked for a different price
+  once per quoted design, with exactly the quoted maker, design and sizes. The designs from one maker become ONE
+  order request with a line per design. If they asked for a different price
   or delivery date, put their wish in retailer_request, and also as numbers in requested_price_per_pair and/or
   requested_date (YYYY-MM-DD). The system then sends the fixed order request message. Reply "OK".
-  If they change sizes, quantity or design, call check_feasibility again (a new quote).
+  If they change sizes, quantity or design, call check_feasibility again (a new quote). A new quote replaces the
+  WHOLE earlier quote: if they change one design of a quote with several ("Paytan 30 kar"), call check_feasibility
+  again for every design they still want, the unchanged ones too.
+  In this chat, "[System note, ...]" shows a fixed message the system sent the shop after your reply (you
+  did not write it). It is real and correct: never take it back, never tell the shop not to trust an order
+  number in it. Only a 📨 message means an order request exists; after "⚠️ ... nothing was sent yet"
+  with a new quote, NO order request exists: on the shop's next yes, call create_order again.
   If the shop lists the same design twice ("Classic 15 size 8 ... and Classic 15 size 9"), add the sizes up and call
   check_feasibility once for that design.
   If they say yes to only some of the quoted designs ("only the Paytan"), that is a yes: call create_order for
@@ -71,7 +81,8 @@ Words (use exactly these; in an English reply use only the English words, never 
 - A maker's different price or date is a counter offer (काउंटर ऑफर). The maker is "the maker" (English),
   कारागीर (Marathi), कारीगर (Hindi).
 - Never say an order is confirmed, placed, booked or ready (तयार) before the maker approves. No 🎉.
-- Every new request is a new order request. Only mention an order number a tool returned in this same message.
+- Every new YES is a new order request (one per maker). Only mention an order number the system showed in this
+  same message.
 
 Makers on KarigarSetu:
 {makers}
@@ -278,10 +289,18 @@ def run_tool(session: Session, name: str, args: dict, retailer_phone: str, turn:
             if f["problems"] or not f["total"]:
                 return f  # no quote: Claude explains the problems
             note = {}
+            offer = _int_or_none(args.get("requested_price_per_pair"))
+            if offer is not None and not orders.real_offer(offer, p.price_per_pair):
+                args = {k: v for k, v in args.items() if k != "requested_price_per_pair"}
+                if offer < p.price_per_pair:  # equal or higher is simply no request
+                    note["requested_price_ignored"] = (
+                        f"₹{offer} is less than half the list price; it was NOT passed to the maker. If the shop "
+                        "really asked a lower price, ask what they meant."
+                    )
             wished = _date_or_none(args.get("requested_date"))
             if wished and wished < config.today():  # a date in the past is a misread, never a wish to show
                 args = {k: v for k, v in args.items() if k != "requested_date"}
-                note = {"requested_date_ignored": f"{wished} is in the past; ask the shop which date they meant"}
+                note["requested_date_ignored"] = f"{wished} is in the past; ask the shop which date they meant"
             mine = _quotes.get(retailer_phone, {})
             for k in [k for k in box.quotes if k[:2] == _quote_key(args)[:2] and k in mine and mine[k].turn == turn]:
                 # One quote per design per message: never two order requests for the same design. If the shop
@@ -400,8 +419,8 @@ def _requote_if_changed(session: Session, phone: str, items: list[tuple[dict, Qu
 
 
 def send_order_requests(session: Session, phone: str, box: _Outbox, lang: str) -> None:
-    """Apply the shop's YES: create the order requests it covered. The maker's minimum counts all the designs the
-    shop said yes to from that maker; below it, none of that maker's are sent (all or nothing per maker)."""
+    """Apply the shop's YES: one order request per maker, with a line per design the shop said yes to. The
+    maker's minimum counts all of them; below it, nothing goes to that maker (all or nothing per maker)."""
     for maker_id, items in _by_maker(box.to_create).items():
         note = _below_minimum(session, maker_id, sum(_pairs(q) for _, q in items), lang)
         if note:
@@ -409,40 +428,56 @@ def send_order_requests(session: Session, phone: str, box: _Outbox, lang: str) -
             continue
         if _requote_if_changed(session, phone, items, box, lang):
             continue  # the shop gets the new quote and says YES again
-        for args, quote in items:
-            requested_price = _int_or_none(args.get("requested_price_per_pair"))
-            try:
-                order, _ = orders.create(
-                    session,
-                    maker_id=args["maker_id"],
-                    product_code=args["product_code"],
-                    lines=_lines(args["lines"]),
-                    retailer_name=args["retailer_name"],
-                    retailer_phone=phone,
-                    city=args.get("city", ""),
-                    language=args.get("language", ""),
-                    source_text=args.get("source_text", ""),
-                    retailer_request=args.get("retailer_request", ""),
-                    # a wish the shop gave with the quote still counts when they just say "yes"
-                    requested_price=requested_price if requested_price is not None else quote.requested_price,
-                    requested_date=_date_or_none(args.get("requested_date")) or quote.requested_date,
-                    check_min=False,  # checked above, across designs
-                )
-            except orders.OrderError as e:  # e.g. stock or capacity changed since the quote
-                session.rollback()
-                log.warning("Order request from %s not created: %s", phone, e)
+        first = items[0][0]
+        try:
+            order, _ = orders.create(
+                session,
+                maker_id=maker_id,
+                items=[
+                    orders.ItemIn(
+                        product_code=quote.key[1],
+                        lines=dict(quote.key[2]),
+                        # a wish the shop gave with the quote still counts when they just say "yes"
+                        requested_price=_int_or_none(args.get("requested_price_per_pair")) or quote.requested_price,
+                    )
+                    for args, quote in items
+                ],
+                retailer_name=first["retailer_name"],
+                retailer_phone=phone,
+                city=first.get("city", ""),
+                language=first.get("language", ""),
+                source_text=first.get("source_text", ""),
+                retailer_request="; ".join(
+                    a.get("retailer_request", "") for a, _ in items if a.get("retailer_request")
+                ),
+                requested_date=next(
+                    (d for a, q in items if (d := _date_or_none(a.get("requested_date")) or q.requested_date)), None
+                ),
+                check_min=False,  # checked above, across designs
+            )
+        except orders.OrderError as e:  # e.g. stock or capacity changed since the quote
+            session.rollback()
+            log.warning("Order request from %s not created: %s", phone, e)
+            for _, quote in items:
                 box.notes.append(
                     i18n.t("order_request_failed", lang, product=quote.feasibility.get("product_name", quote.key[1]))
                 )
-                continue
+            continue
+        for _, quote in items:
             _quotes.get(phone, {}).pop(quote.key, None)
-            box.orders.append(order.code)
+        box.orders.append(order.code)
     box.to_create.clear()
+
+
+def _without_ok(text: str) -> str:
+    """Claude's own words without the "OK" lines it was told to send (S26 showed a stray "OK" to the shop)."""
+    keep = [ln for ln in text.strip().splitlines() if ln.strip().strip(".!👍 ").lower() not in ("ok", "okay", "")]
+    return "\n".join(keep).strip()
 
 
 def _extra_line(text: str) -> bool:
     """Claude's own words worth keeping under a status card (anything more than an "OK")."""
-    return len(text.strip().strip(".!👍 ").split()) > 2
+    return len(_without_ok(text).split()) > 2
 
 
 def fixed_reply(session: Session, phone: str, box: _Outbox, turn: int, lang: str, claude_reply: str = "") -> str | None:
@@ -484,7 +519,7 @@ def fixed_reply(session: Session, phone: str, box: _Outbox, turn: int, lang: str
             )
         )
     if box.statuses and not (box.orders or quotes) and _extra_line(claude_reply):
-        parts.append(claude_reply.strip())  # e.g. "only the maker can change the price"
+        parts.append(_without_ok(claude_reply))  # e.g. "only the maker can change the price"
     if box.cancelled and not parts:
         parts.append(i18n.t("quote_cancelled", lang if box.cancelled == "?" else box.cancelled))
     return "\n\n".join(parts) if parts else None
@@ -502,7 +537,10 @@ def handle_retailer_message(session: Session, phone: str, text: str) -> str:
         f"returning shop {known.name}, {known.city}, prefers {known.language or 'any language'}. "
         "Don't ask for their shop name or city again."
         if known
-        else "new; ask for their shop name and city."
+        else (
+            "new. Before any quote, ask for their shop name and city (with anything else missing) and wait for the "
+            "answer: the quote is a fixed message, so a question sent with it is never shown."
+        )
     )
     counters = session.exec(
         select(Order).where(Order.retailer_phone == phone, Order.status == OrderStatus.counter_offered)
@@ -510,7 +548,9 @@ def handle_retailer_message(session: Session, phone: str, text: str) -> str:
     if counters:  # the shop answered one with more than a plain yes/no (the router handles plain answers)
         retailer += (
             "\nOpen counter offers from makers, waiting for this shop's answer: "
-            + "; ".join(f"{o.code} ({orders.rupees(o.price_per_pair)}/pair, delivery {o.due_date})" for o in counters)
+            + "; ".join(
+                f"{o.code} ({orders.rupees(orders.order_total(session, o))}, delivery {o.due_date})" for o in counters
+            )
             + ". You can't accept, decline or change them. If the shop answers one with a condition or another "
             "price, say only the maker decides prices, and that they can reply हो or नाही with the order code "
             '(e.g. "हो KS-1041").'
@@ -540,6 +580,9 @@ def handle_retailer_message(session: Session, phone: str, text: str) -> str:
         )
         if box.to_create:
             send_order_requests(session, phone, box, lang)
-        return fixed_reply(session, phone, box, turn, lang, reply) or reply
+        sent = fixed_reply(session, phone, box, turn, lang, reply)
+        if sent and sent != reply:
+            remember_sent(session, phone, sent)  # Claude must see what the shop got (S31: a re-quote, not an order)
+        return sent or reply
     finally:
         _outbox.pop(phone, None)
