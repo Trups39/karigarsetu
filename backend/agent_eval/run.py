@@ -274,6 +274,7 @@ def fresh_database() -> None:
     # from the previous scenario could let a "YES" in this one create an order without a new quote.
     sales._quotes.clear()
     sales._turns.clear()
+    sales._chosen.clear()
 
 
 SHOPS = {  # setup_order "from" -> (shop name, city, language); phones come from cases.json

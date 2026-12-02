@@ -730,7 +730,8 @@ def test_agent_survives_bad_history_and_errors(client, monkeypatch):
     from app.core.models import Conversation
 
     with Session(engine) as s:
-        s.add(Conversation(phone="ops:" + SHINDE, history='[{"role": "user", "content": "old"}]'))
+        old = '[{"role": "user", "content": "old"}, {"role": "assistant", "content": "ok"}]'
+        s.add(Conversation(phone="ops:" + SHINDE, history=old))
         s.commit()
 
     class Bad(Exception):
@@ -2002,3 +2003,74 @@ def test_api_drops_a_requested_price_below_half(client):
     }
     o = client.post("/internal/orders", json=body, headers=INTERNAL).json()["order"]
     assert o["items"][0]["requested_price"] is None
+
+
+# ---------- the website's "Order on WhatsApp" button on a maker's card ----------
+
+CARD = "Hi, I want to place a bulk order with {} via KarigarSetu"
+
+
+def test_maker_card_message_gets_a_fixed_welcome_without_ai(client, monkeypatch):
+    """The card's text is known, so code answers it: that maker's designs, prices and minimum; a new shop is
+    asked its name and city. Works with Claude off."""
+    from app.agents import sales
+
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    sales._chosen.clear()
+    reply = _shop(client, CARD.format("Patil Chappal Udyog"), phone="919999990001")  # a new shop
+    assert reply.startswith("👋 Welcome! You're ordering from *Patil Chappal Udyog*")
+    assert "• Kapshi · ₹640/pair" in reply and "• Kachkadi · ₹700/pair" in reply and "Kolhapuri Classic" not in reply
+    assert "Minimum order: 30 pairs" in reply and "shop name and city" in reply
+    assert sales._chosen["919999990001"] == 2
+
+
+def test_returning_shop_gets_the_card_welcome_in_its_language(client):
+    reply = _shop(client, CARD.format("Kolhapur Chappal Kendra"), phone=RETAILER)  # Pune, Marathi
+    assert reply.startswith("👋 नमस्कार! तुम्ही *Kolhapur Chappal Kendra*") and "• Paytan · ₹480/जोडी" in reply
+    assert "दुकानाचे नाव" not in reply  # known shop: not asked again
+
+
+def test_the_chosen_maker_is_told_to_the_agent_and_kept_in_memory(client, monkeypatch):
+    from app.agents import sales
+
+    sales._chosen.clear()
+    _shop(client, CARD.format("Patil Chappal Udyog"))
+    seen = fake_claude(monkeypatch, [("text", "Which sizes?")])
+    _shop(client, "Kapshi 40 jodi")
+    system = seen[0][1]
+    assert "This shop chose Patil Chappal Udyog (maker id 2) on the website" in system
+    assert "without asking which maker" in system and "list Patil Chappal Udyog's designs first" in system
+    first = REQUESTS[0]  # the card and the welcome are in the chat memory, joined to the new message
+    text = first[-1]["content"][0]["text"]
+    assert text.startswith(CARD.format("Patil Chappal Udyog")) and "Kapshi · ₹640/pair" in text
+    assert text.endswith("[New message:]\nKapshi 40 jodi") and len(first) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CARD.format("Nobody Footwear"),  # not a maker
+        "place a bulk order with",  # cut short
+        "I want Kapshi from Patil",  # an ordinary order goes to the agent
+    ],
+)
+def test_other_messages_are_not_taken_as_a_card(client, monkeypatch, text):
+    from app.agents import sales
+
+    sales._chosen.clear()
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    reply = _shop(client, text)
+    assert not reply.startswith("👋") and sales._chosen == {}
+
+
+def test_maker_without_designs_is_not_offered_from_a_card(client):
+    from sqlmodel import Session
+
+    from app.agents import sales
+    from app.core.models import Maker
+
+    with Session(engine) as s:
+        s.add(Maker(name="Empty Chappal", phone="919800000009", place="Kolhapur", min_order=10))
+        s.commit()
+        assert sales.card_maker(s, CARD.format("Empty Chappal")) is None
+        assert sales.card_maker(s, CARD.format("kolhapur chappal kendra")).id == 1  # name in any case

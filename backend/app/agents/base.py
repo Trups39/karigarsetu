@@ -168,6 +168,22 @@ def remember_sent(session: Session, phone: str, sent: str, memory: str = "sales"
     session.commit()
 
 
+def remember_without_claude(session: Session, phone: str, text: str, sent: str, memory: str = "sales") -> None:
+    """A message answered by code alone (e.g. the maker-card welcome): keep the person's words and what the
+    system sent, as one user turn, so Claude knows on the next message."""
+    key = f"{memory}:{phone}"
+    conv = session.get(Conversation, key) or Conversation(phone=key)
+    history = json.loads(conv.history or "[]")
+    turn = f"{text}\n\n{SENT_LABEL}\n{sent}"
+    if history and history[-1]["role"] == "user" and isinstance(history[-1]["content"], str):
+        history[-1]["content"] += f"\n\n[New message:]\n{turn}"
+    else:
+        history.append({"role": "user", "content": turn})
+    conv.history = json.dumps(history, default=str)
+    session.add(conv)
+    session.commit()
+
+
 def run_agent_loop(
     session: Session, phone: str, text: str, system: str, tools: list, execute, give_up: str, memory: str = "sales"
 ) -> str:
@@ -186,7 +202,7 @@ def run_agent_loop(
 
     history, reply = None, None
     for attempt, start in enumerate((saved, [])):
-        if start and start[-1]["role"] == "user" and str(start[-1]["content"]).startswith(SENT_LABEL):
+        if start and start[-1]["role"] == "user" and isinstance(start[-1]["content"], str):
             # the system's note about the last fixed message goes first in this user turn
             history = start[:-1] + [{"role": "user", "content": f"{start[-1]['content']}\n\n[New message:]\n{text}"}]
         else:

@@ -96,7 +96,7 @@ Every message that carries an order's numbers or stage is **fixed text from the 
 ```
 
 - **Artisans** join on the website, are verified by the KarigarSetu team (emails + WhatsApp at each step), then add designs and ready stock on the dashboard or by a WhatsApp message. No IT skills or staff needed.
-- **Shops** order on WhatsApp in their own language. They tap "Order on WhatsApp" on a maker's card, or message the bot.
+- **Shops** order on WhatsApp in their own language. They tap "Order on WhatsApp" on a maker's card, or message the bot. From a card, the code recognises the maker, replies at once with that maker's designs, prices and minimum order (even with the AI off), and that maker is used without asking "which maker?". If the shop asks for a design that maker doesn't make, the bot lists the maker's own designs first, then says who does make it; it only quotes another maker if the shop asks.
 - **The Sales Agent** (Claude) understands the order, asks only for what's missing (sizes, which maker, shop name), checks ready stock and production capacity, and the shop gets a fixed quote. Only when the shop replies YES is the order request created and sent to the maker (enforced in code, not just the prompt). Several designs in one message are quoted together: one quote and **one order request per maker, with a line per design** (like a purchase order), and a grand total when there are several makers, all from one YES. The maker's minimum order counts the whole order. The maker can approve all, decline all, or send a counter offer that changes one design's price or takes one design out; the shop then accepts or refuses the rest. A price or date the shop asks for is passed on to the maker as a request. It never promises a price or date: the maker confirms.
 - **Makers** approve with one reply (`1` approve, `2` decline, `3` counter offer), or talk naturally to the **Operations Agent** (Claude): "what's pending today?", "add 12 pairs of size 9 Classic", "KS-1041 is in production", "add a new design: Kapshi, ₹700".
 - **The website** gives makers a dashboard (orders, stock, capacity, designs, audit log) and the KarigarSetu team an admin page to approve new suppliers.
@@ -115,7 +115,7 @@ Every message that carries an order's numbers or stage is **fixed text from the 
 | **Maker dashboard** | Overview, orders (approve, decline, counter offer, move forward), stock by size, capacity, designs and prices, audit log |
 | **Email (GoDaddy)** | Contact form → `contact@karigarsetu.co.in`. Supplier emails: application received, approved, rejected; the team gets an alert for each |
 | **Security** | bcrypt passwords, hashed session tokens, lockout after 5 wrong passwords, admin-only `/docs`, signed WhatsApp webhooks, the same field checks on page and server, no secrets in the repo |
-| **Tests** | 191 unit tests (SQLite + PostgreSQL, incl. parallel-approval tests on PostgreSQL) and 102 agent scenarios run against the real Claude |
+| **Tests** | 198 unit tests (SQLite + PostgreSQL, incl. parallel-approval tests on PostgreSQL) and 106 agent scenarios run against the real Claude |
 
 ## Tech stack
 
@@ -291,7 +291,7 @@ karigarsetu/
     │   └── test_validation.py      field rules
     │
     └── agent_eval/                 agent tests with the REAL Claude:  python -m agent_eval.run
-        ├── cases.json              102 scenarios (Sales Agent, Operations Agent, edge cases, security, fallbacks)
+        ├── cases.json              106 scenarios (Sales Agent, Operations Agent, edge cases, security, fallbacks)
         ├── run.py                  runs them on a temporary database, writes a report
         └── README.md
 ```
@@ -351,8 +351,8 @@ Your own maker is never in these files: sign up on the website and approve it at
 
 ```powershell
 cd backend
-python -m pytest -q          # 191 unit tests (3 need PostgreSQL); fake Claude, no real WhatsApp or email
-python -m agent_eval.run     # 102 scenarios with the real Claude on a temporary database
+python -m pytest -q          # 198 unit tests (3 need PostgreSQL); fake Claude, no real WhatsApp or email
+python -m agent_eval.run     # 106 scenarios with the real Claude on a temporary database
 ruff check . ; ruff format .  # code style (pip install ruff)
 ```
 

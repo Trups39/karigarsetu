@@ -9,6 +9,7 @@ one of them in a message, the shop gets that fixed text instead of Claude's repl
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -19,7 +20,7 @@ from ..core.models import Maker, Order, OrderStatus, Product, Retailer, utcnow
 from ..services import feasibility, orders
 from ..whatsapp import messages as i18n
 from ..whatsapp import replies
-from .base import remember_sent, run_agent_loop
+from .base import remember_sent, remember_without_claude, run_agent_loop
 
 log = logging.getLogger("karigarsetu.agent")
 
@@ -525,11 +526,34 @@ def fixed_reply(session: Session, phone: str, box: _Outbox, turn: int, lang: str
     return "\n\n".join(parts) if parts else None
 
 
+# The website's "Order on WhatsApp" button on a maker's card opens WhatsApp with this text (api/public.py).
+_CARD = re.compile(r"place a bulk order with (.+?) via KarigarSetu", re.IGNORECASE)
+_chosen: dict[str, int] = {}  # phone -> the maker the shop picked on the website
+
+
+def card_maker(session: Session, text: str) -> Maker | None:
+    """The maker named in the website card's message, if it is one that takes orders (has designs)."""
+    m = _CARD.search(text or "")
+    if not m:
+        return None
+    name = m.group(1).strip().lower()
+    for maker in session.exec(select(Maker)).all():
+        if maker.name.lower() == name and session.exec(select(Product).where(Product.maker_id == maker.id)).first():
+            return maker
+    return None
+
+
 def handle_retailer_message(session: Session, phone: str, text: str) -> str:
     """Sales Agent: retailers ordering on WhatsApp."""
     _turns[phone] = turn = _turns.get(phone, 0) + 1
     known = session.exec(select(Retailer).where(Retailer.phone == phone)).first()
     lang = i18n.norm(known.language) if known and known.language else i18n.detect(text)
+    picked = card_maker(session, text)
+    if picked:  # the shop chose this maker on the website: fixed welcome, no AI needed (works with Claude off too)
+        _chosen[phone] = picked.id
+        welcome = replies.maker_card_welcome(session, picked, lang, new_shop=known is None)
+        remember_without_claude(session, phone, text, welcome)
+        return welcome
     if not config.ANTHROPIC_API_KEY:
         return i18n.t("retailer_offline", lang)
     makers = session.exec(select(Maker).order_by(Maker.id)).all()
@@ -542,6 +566,15 @@ def handle_retailer_message(session: Session, phone: str, text: str) -> str:
             "answer: the quote is a fixed message, so a question sent with it is never shown."
         )
     )
+    chosen = session.get(Maker, _chosen[phone]) if phone in _chosen else None
+    if chosen:
+        retailer += (
+            f"\nThis shop chose {chosen.name} (maker id {chosen.id}) on the website. For any design {chosen.name} "
+            f"makes, use {chosen.name} without asking which maker. If they ask for a design {chosen.name} doesn't "
+            f"make: say so, list {chosen.name}'s designs first, then say which other maker makes it and its price; "
+            "quote another maker only if the shop then asks for that maker. If the shop names another maker, that "
+            "choice wins."
+        )
     counters = session.exec(
         select(Order).where(Order.retailer_phone == phone, Order.status == OrderStatus.counter_offered)
     ).all()

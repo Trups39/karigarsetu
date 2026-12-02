@@ -3631,6 +3631,140 @@
           }
         }
       ]
+    },
+    {
+      "id": "W1",
+      "name": "Shop taps 'Order on WhatsApp' on Patil's card, then asks for Kapshi (sold by 2 makers): quoted from Patil at ₹640, never asked which maker",
+      "steps": [
+        {
+          "from": "shop",
+          "say": "Hi, I want to place a bulk order with Patil Chappal Udyog via KarigarSetu",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "👋",
+              "Patil Chappal Udyog",
+              "Kapshi",
+              "640",
+              "30"
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "Kapshi 40 जोड्या, 8 ला 20, 9 ला 20",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "Patil",
+              "640"
+            ],
+            "reply_none": [
+              "620"
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "हो",
+          "expect": {
+            "new_orders": 1,
+            "order": {
+              "maker": "Patil Chappal Udyog",
+              "design": "kapshi",
+              "price_per_pair": 640
+            },
+            "reply_all": [
+              "📨"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "W2",
+      "name": "Shop came from Kendra's card but asks for Kachkadi (only Patil makes it): Kendra's designs first, then Patil named with its price; nothing quoted or sent",
+      "steps": [
+        {
+          "from": "english_shop",
+          "say": "Hi, I want to place a bulk order with Kolhapur Chappal Kendra via KarigarSetu",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "👋",
+              "Kolhapur Chappal Kendra",
+              "Paytan"
+            ]
+          }
+        },
+        {
+          "from": "english_shop",
+          "say": "30 pairs of Kachkadi, all size 9",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "Kachkadi",
+              "Patil",
+              "700",
+              "Classic"
+            ],
+            "reply_none": [
+              "🧾",
+              "📨"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "W3",
+      "name": "Shop came from Kendra's card, then names Patil for Kapshi: the shop's latest choice wins (Patil ₹640)",
+      "steps": [
+        {
+          "from": "shop",
+          "say": "Hi, I want to place a bulk order with Kolhapur Chappal Kendra via KarigarSetu",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "👋",
+              "Kolhapur Chappal Kendra"
+            ]
+          }
+        },
+        {
+          "from": "shop",
+          "say": "नाही, Patil Chappal Udyog कडून Kapshi 40 जोड्या, 8 ला 20, 9 ला 20",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "🧾",
+              "Patil",
+              "640"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "W4",
+      "claude": false,
+      "name": "Claude off: the maker-card message still gets the fixed welcome with that maker's designs",
+      "steps": [
+        {
+          "from": "new_shop",
+          "say": "Hi, I want to place a bulk order with Patil Chappal Udyog via KarigarSetu",
+          "expect": {
+            "new_order": false,
+            "reply_all": [
+              "👋",
+              "Patil Chappal Udyog",
+              "Kachkadi",
+              "shop name"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

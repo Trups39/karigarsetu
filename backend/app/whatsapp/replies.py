@@ -17,9 +17,9 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Protocol
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from ..core.models import Maker, Order
+from ..core.models import Maker, Order, Product
 from ..services import orders
 from . import messages as i18n
 
@@ -231,4 +231,21 @@ def maker_which_design(session: Session, order: Order, lang: str) -> str:
         n=len(live),
         designs=", ".join(ln.product.name for ln in live),
         example=live[-1].product.name.split()[0],
+    )
+
+
+def maker_card_welcome(session: Session, maker: Maker, lang: str, new_shop: bool) -> str:
+    """The shop tapped "Order on WhatsApp" on this maker's card: that maker's designs, prices and minimum."""
+    ps = session.exec(select(Product).where(Product.maker_id == maker.id).order_by(Product.id)).all()
+    designs = "\n".join(
+        i18n.t("card_design_line", lang, name=p.name, price=orders.rupees(p.price_per_pair)) for p in ps
+    )
+    return i18n.t(
+        "maker_card_welcome",
+        lang,
+        maker=maker.name,
+        place=maker.place,
+        designs=designs,
+        min=maker.min_order,
+        ask_shop=i18n.t("maker_card_ask_shop", lang) if new_shop else "",
     )

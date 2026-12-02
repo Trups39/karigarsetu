@@ -198,6 +198,8 @@ table.lines .ask{display:inline-block;margin-top:3px;font-size:11.5px;background
 .sum b{font-family:'Fraunces',serif;font-size:20px}
 .btn.xs{padding:4px 10px;font-size:12.5px;border-radius:8px}
 .nw{white-space:nowrap}
+.counter.flash{animation:flash 1.2s ease-out}
+@keyframes flash{from{background:var(--amber-bg)}to{background:transparent}}
 .wa-msg{background:#E9F7EE;border:1px solid #CBEBD6;border-radius:12px;padding:10px 12px;font-size:13.5px;white-space:pre-line;color:#16462A;margin-top:12px}
 .log{list-style:none;margin:0;padding:0}
 .log li{display:flex;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14.5px}
@@ -667,7 +669,7 @@ function orderDetail(o){
   <div class="lines-wrap"><table class="lines"><thead><tr><th>Design</th><th>Sizes</th><th>Pairs</th><th>Ready</th><th>To make</th><th>Price</th><th>Total</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   <div class="sum"><span>${qty(o)} pairs${count?' · '+count:''}</span><b>${rupee(orderTotal(o))}</b></div>
   ${request}
-  ${open?`<div class="feas"><div class="a"><b>${f.ready}</b><small>Ready now</small></div><div class="b"><b>${f.make}</b><small>To make</small></div><div class="c"><b>${o.due||f.date}</b><small>${o.due?'Agreed date':(many?'Earliest delivery (all designs)':'Earliest delivery')}</small></div></div>
+  ${open?`<div class="feas"><div class="a"><b>${f.ready}</b><small>Ready now</small></div><div class="b"><b>${f.make}</b><small>To make</small></div><div class="c"><b>${o.due||f.date}</b><small>${o.due?(o.status==='counter'?'Offered date (shop to accept)':'Agreed date'):(many?'Earliest delivery (all designs)':'Earliest delivery')}</small></div></div>
   <p class="note" style="margin-top:8px">Calculated from your stock and capacity (${used.map(c=>`${pname(c)}: ${S.capacity[c]} pairs/day, ${S.committed[c]||0} already committed`).join('; ')}; ${S.buffer} buffer days).</p>`
   :`<p class="note">${o.due?'Delivery date: '+o.due:''}${['approved','in_production'].includes(o.status)?` · ${live.reduce((a,i)=>a+(i.ready||0),0)} pairs reserved from stock, ${live.reduce((a,i)=>a+(i.make||0),0)} to make`:''}</p>`}
   ${actions}
@@ -796,8 +798,8 @@ document.addEventListener('click', e=>{
     case 'approve': approve(o); S.counterOpen=false; toast(`${o.id} approved. Shop notified.`); break;
     case 'reject': o.status='rejected'; log('Maker',`Declined ${o.id}`); log('System',`Polite decline sent to ${o.retailer} on WhatsApp`);
       S.lastMsg={id:o.id,text:`❌ Sorry, ${S.maker} can't take order request ${o.id}.\nYou can order from another maker on KarigarSetu.`}; toast(`${o.id} declined`); break;
-    case 'counter': S.counterOpen=!S.counterOpen; S.declineMark=null; break;
-    case 'declineLine': S.counterOpen=true; S.declineMark=a.dataset.code; break;
+    case 'counter': S.counterOpen=!S.counterOpen; S.declineMark=null; S.revealCounter=S.counterOpen; break;
+    case 'declineLine': S.counterOpen=true; S.declineMark=a.dataset.code; S.revealCounter=true; break;
     case 'sendCounter': {
       const c = readCounter(o);
       if (c.error){ toast(c.error); return; }
@@ -1110,8 +1112,8 @@ async function liveSignup(body, err){
 
 async function liveAction(a, o){
   const act = a.dataset.act;
-  if (act === 'counter'){ S.counterOpen = !S.counterOpen; S.declineMark = null; render(); return; }
-  if (act === 'declineLine'){ S.counterOpen = true; S.declineMark = a.dataset.code; render(); return; }
+  if (act === 'counter'){ S.counterOpen = !S.counterOpen; S.declineMark = null; S.revealCounter = S.counterOpen; render(); return; }
+  if (act === 'declineLine'){ S.counterOpen = true; S.declineMark = a.dataset.code; S.revealCounter = true; render(); return; }
   if (act === 'logout'){ const t = TOKEN; endSession('login');   // end it on the server too
     if (t) fetch('/auth/logout', {method:'POST', headers:{Authorization:'Bearer ' + t}}).catch(() => {}); return; }
   a.disabled = true;
@@ -1190,6 +1192,16 @@ function render(){
   const prevScroll = route==='dashboard' ? window.scrollY : 0;
   app.innerHTML = ({home,about,contact,login,signup,dashboard})[route]();
   if (route==='dashboard') window.scrollTo(0,prevScroll);
+  if (S.revealCounter){ S.revealCounter = false; revealCounter(); }
+}
+// The counter offer form opens below the order card, often below the bottom of a laptop screen:
+// bring it into view and put the cursor where the maker types next (the reason for a declined design).
+function revealCounter(){
+  const form = document.querySelector('.counter'); if (!form) return;
+  form.scrollIntoView({behavior:'smooth', block:'center'});
+  const next = (S.declineMark && document.querySelector(`[data-creason="${S.declineMark}"]`)) || form.querySelector('input');
+  if (next) next.focus({preventScroll:true});
+  form.classList.add('flash'); setTimeout(() => form.classList.remove('flash'), 1200);
 }
 window.addEventListener('hashchange', ()=>{ render(); window.scrollTo(0,0); });
 render();
