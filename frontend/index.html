@@ -53,7 +53,14 @@ nav.main a.login{border:1px solid var(--brown);margin-left:6px}
 .bub.b{background:var(--gray-bg);color:var(--ink)}
 section.block{padding:56px 0}
 section.alt{background:var(--paper);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+section[id]{scroll-margin-top:72px}  /* jump links land below the sticky header */
 .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:26px}
+.how-top{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.how-top h2{margin:0}
+.how-tabs{display:inline-flex;background:var(--cream);border:1px solid var(--line);border-radius:999px;padding:4px}
+.how-tab{border:0;background:transparent;color:var(--brown);padding:8px 16px;border-radius:999px;font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+.how-tab.on{background:var(--brown);color:var(--cream)}
+.how-trust{display:flex;gap:22px;flex-wrap:wrap;margin:18px 0 0;color:var(--muted);font-size:14.5px}
 .step{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:22px}
 section.alt .step{background:var(--cream)}
 .step .n{width:34px;height:34px;border-radius:50%;background:var(--brown);color:var(--cream);display:grid;place-items:center;font-weight:700;margin-bottom:12px}
@@ -123,6 +130,12 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--tan);outline-off
 .ph-slot{aspect-ratio:4/3;border-radius:20px;border:2px dashed var(--line);background:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;color:var(--brown);font-weight:500}
 .ph-slot small{color:var(--muted);font-weight:400}
 .ph-img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:20px}
+.about-grid.promise,.about-grid.tall{grid-template-columns:1fr minmax(260px,360px);gap:56px}
+.ph-tall{width:100%;height:auto;object-fit:cover;border-radius:20px;display:block;justify-self:end}
+.promise-list{list-style:none;padding:0;margin:18px 0 0;display:grid;gap:12px}
+.promise-list li{padding-left:28px;position:relative;color:var(--muted)}
+.promise-list li::before{content:'✓';position:absolute;left:0;top:0;width:20px;height:20px;border-radius:50%;background:var(--green-bg);color:var(--green);font-size:12px;display:grid;place-items:center;font-weight:700}
+.promise-list b{color:var(--brown);font-weight:600}
 .src{margin:8px 0 0;font-size:14px;color:var(--muted)}
 .src summary{cursor:pointer;padding:8px 0}
 /* login */
@@ -212,7 +225,8 @@ table.lines .ask{display:inline-block;margin-top:3px;font-size:11.5px;background
 
 @media (max-width:860px){
   .hero .wrap,.cols,.split{grid-template-columns:1fr}
-  .steps,.designs,.makers,.probs,.about-grid{grid-template-columns:1fr}
+  .steps,.designs,.makers,.probs,.about-grid,.about-grid.promise,.about-grid.tall{grid-template-columns:1fr}
+  .ph-tall{max-width:380px;justify-self:center}
   .stats{grid-template-columns:repeat(2,1fr)}
   .timeline li{grid-template-columns:1fr;gap:2px}
   .kpis{grid-template-columns:repeat(2,1fr)}
@@ -360,6 +374,17 @@ function renderNav(route){
 const footer = () => `<footer class="site"><div class="wrap"><span>© 2026 KarigarSetu · From the maker's bench to your shop shelf</span><span><a href="mailto:${CONTACT.email}">${CONTACT.email}</a> · WhatsApp ${phoneLabel(CONTACT.whatsapp)}</span></div></footer>`;
 
 /* ---------- public pages ---------- */
+// How it works: the same three steps, seen by a shop or by an artisan
+const HOW = {
+  shop: [['Message the maker', 'In Marathi, Hindi or English, or tap "Order on WhatsApp" on a maker\'s card.'],
+         ['Say हो to the quote', 'Real stock, price and earliest date. Nothing is sent to the maker before your हो.'],
+         ['Maker confirms, you track', 'The artisan approves or offers a change. Updates at every stage until delivery.']],
+  artisan: [['Get order requests', 'On WhatsApp, in your language. No app to install.'],
+            ['Reply 1, 2 or 3', 'Approve, decline or send a counter offer, or just say it in your own words.'],
+            ['Keep stock current', 'Ready pairs and daily capacity, on WhatsApp or the dashboard.']]
+};
+const howSteps = who => HOW[who].map(([t, d], i) => `<div class="step"><div class="n">${i + 1}</div><h3>${t}</h3><p>${d}</p></div>`).join('');
+
 function home(){
   return `
   <section class="hero"><div class="wrap">
@@ -385,12 +410,15 @@ function home(){
 
   <section class="block alt" id="how"><div class="wrap">
     <span class="eyebrow">How it works</span>
-    <h2>Three steps, all on WhatsApp</h2>
-    <div class="steps">
-      <div class="step"><div class="n">1</div><h3>Message the maker</h3><p>Tap "Order on WhatsApp" and say what you need: design, sizes, quantity and when.</p></div>
-      <div class="step"><div class="n">2</div><h3>Maker confirms</h3><p>We check ready stock and production capacity. The artisan approves the quantity, price and date.</p></div>
-      <div class="step"><div class="n">3</div><h3>Track your order</h3><p>Get your order ID and status updates on WhatsApp until delivery.</p></div>
+    <div class="how-top">
+      <h2>Three steps, all on WhatsApp</h2>
+      <div class="how-tabs" role="tablist" aria-label="Who is it for">
+        <button class="how-tab on" role="tab" aria-selected="true" data-how="shop">For shops</button>
+        <button class="how-tab" role="tab" aria-selected="false" data-how="artisan">For artisans</button>
+      </div>
     </div>
+    <div class="steps" id="howSteps">${howSteps('shop')}</div>
+    <p class="how-trust"><span>✓ Nothing is sent without your हो</span><span>✓ Only the artisan sets price and date</span></p>
   </div></section>
 
   <section class="block" id="makers"><div class="wrap">
@@ -481,14 +509,19 @@ function about(){
     <div class="probs">${P.map(([h,p,f],n)=>`<div class="prob"><span class="pn">${n+1}</span><h3>${h}</h3><p>${p}</p><div class="fix">${f}</div></div>`).join('')}</div>
   </div></section>
 
-  <section class="block"><div class="wrap about-grid">
+  <section class="block"><div class="wrap about-grid promise">
     <div class="prose">
       <span class="eyebrow">Our promise</span>
       <h2>The maker always decides</h2>
       <p>Our AI reads orders and checks stock, but never promises a price, quantity or date. The artisan approves every order.</p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><a class="btn primary" href="#home">Meet the makers</a><a class="btn" href="#contact">Join as a maker</a></div>
+      <ul class="promise-list">
+        <li><b>The artisan sets the price and date.</b> A shop can ask for less; only the maker can agree.</li>
+        <li><b>Every order goes to a named workshop.</b> Shops know exactly who made their pairs.</li>
+        <li><b>No app to learn.</b> Makers answer on WhatsApp, in Marathi, Hindi or English.</li>
+      </ul>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><a class="btn primary" href="#home" data-goto="makers">Meet the makers</a><a class="btn" href="#contact">Join as a maker</a></div>
     </div>
-    ${photo('craft','Hand-stitching a braided strap')}
+    <img src="assets/images/artisan-workshop.jpg" alt="A Kolhapuri artisan shaping a sole on a stone block in his workshop" class="ph-tall" width="335" height="597" loading="lazy">
   </div></section>
 
   <div class="wrap"><details class="src"><summary>Sources</summary>
@@ -783,6 +816,19 @@ function approve(o, viaRetailer){
 }
 
 document.addEventListener('click', e=>{
+  const hw = e.target.closest('[data-how]');
+  if (hw){
+    document.querySelectorAll('.how-tab').forEach(b => { const on = b === hw; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    document.getElementById('howSteps').innerHTML = howSteps(hw.dataset.how);
+    return;
+  }
+  const go = e.target.closest('[data-goto]');
+  if (go){
+    e.preventDefault(); S.goto = go.dataset.goto;
+    if (location.hash !== go.getAttribute('href')) location.hash = go.getAttribute('href');  // hashchange renders, then scrolls
+    else goToSection();
+    return;
+  }
   const sc = e.target.closest('[data-scroll]');
   if (sc){ document.getElementById(sc.dataset.scroll).scrollIntoView({behavior:'smooth'}); return; }
   const tab = e.target.closest('[data-tab]');
@@ -1203,7 +1249,13 @@ function revealCounter(){
   if (next) next.focus({preventScroll:true});
   form.classList.add('flash'); setTimeout(() => form.classList.remove('flash'), 1200);
 }
-window.addEventListener('hashchange', ()=>{ render(); window.scrollTo(0,0); });
+// A link can open a page at a section: <a href="#home" data-goto="makers"> (the click handler sets S.goto)
+window.addEventListener('hashchange', ()=>{ render(); goToSection(); });
+function goToSection(){
+  const el = S.goto && document.getElementById(S.goto);
+  S.goto = null;
+  if (el) el.scrollIntoView({behavior:'smooth'}); else window.scrollTo(0,0);
+}
 render();
 boot();
 </script>

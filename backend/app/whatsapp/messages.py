@@ -487,9 +487,9 @@ TEXTS = {
         "Hindi": "जवाब दें: *1* दुकान का अनुरोध मानकर सब मंज़ूर ({summary}) · *2* सब नामंज़ूर · *3* काउंटर ऑफर",
     },
     "maker_card_welcome": {
-        "English": "👋 Welcome! You're ordering from *{maker}*, {place}.\nDesigns:\n{designs}\nMinimum order: {min} pairs (all designs together).\nTell me the design and pairs per size, e.g. *Classic: size 8 – 20, size 9 – 10*.{ask_shop}",
-        "Marathi": "👋 नमस्कार! तुम्ही *{maker}*, {place} यांच्याकडे ऑर्डर करत आहात.\nडिझाइन:\n{designs}\nकिमान ऑर्डर: {min} जोड्या (सगळ्या डिझाइन मिळून).\nडिझाइन आणि प्रत्येक साइजच्या जोड्या सांगा, उदा. *Classic: साइज 8 – 20, साइज 9 – 10*.{ask_shop}",
-        "Hindi": "👋 नमस्ते! आप *{maker}*, {place} से ऑर्डर कर रहे हैं.\nडिज़ाइन:\n{designs}\nकम से कम ऑर्डर: {min} जोड़ी (सभी डिज़ाइन मिलाकर).\nडिज़ाइन और हर साइज़ की जोड़ी बताइए, जैसे *Classic: साइज़ 8 – 20, साइज़ 9 – 10*.{ask_shop}",
+        "English": "👋 Welcome! You're ordering from *{maker}*, {place}.\nDesigns:\n{designs}\nMinimum order: {min} pairs (all designs together).\nTell me the design and pairs per size, e.g. *{example}: size 8 – 20, size 9 – 10*.{ask_shop}",
+        "Marathi": "👋 नमस्कार! तुम्ही *{maker}*, {place} यांच्याकडे ऑर्डर करत आहात.\nडिझाइन:\n{designs}\nकिमान ऑर्डर: {min} जोड्या (सगळ्या डिझाइन मिळून).\nडिझाइन आणि प्रत्येक साइजच्या जोड्या सांगा, उदा. *{example}: साइज 8 – 20, साइज 9 – 10*.{ask_shop}",
+        "Hindi": "👋 नमस्ते! आप *{maker}*, {place} से ऑर्डर कर रहे हैं.\nडिज़ाइन:\n{designs}\nकम से कम ऑर्डर: {min} जोड़ी (सभी डिज़ाइन मिलाकर).\nडिज़ाइन और हर साइज़ की जोड़ी बताइए, जैसे *{example}: साइज़ 8 – 20, साइज़ 9 – 10*.{ask_shop}",
     },
     "maker_card_ask_shop": {
         "English": "\nAlso tell me your shop name and city.",

@@ -2021,6 +2021,7 @@ def test_maker_card_message_gets_a_fixed_welcome_without_ai(client, monkeypatch)
     assert reply.startswith("👋 Welcome! You're ordering from *Patil Chappal Udyog*")
     assert "• Kapshi · ₹640/pair" in reply and "• Kachkadi · ₹700/pair" in reply and "Kolhapuri Classic" not in reply
     assert "Minimum order: 30 pairs" in reply and "shop name and city" in reply
+    assert "e.g. *Kapshi: size 8" in reply and "Classic" not in reply  # the example is one of Patil's own designs
     assert sales._chosen["919999990001"] == 2
 
 

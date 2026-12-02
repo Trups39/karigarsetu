@@ -247,5 +247,6 @@ def maker_card_welcome(session: Session, maker: Maker, lang: str, new_shop: bool
         place=maker.place,
         designs=designs,
         min=maker.min_order,
+        example=ps[0].name if ps else "",  # the maker's own design, never one they don't make
         ask_shop=i18n.t("maker_card_ask_shop", lang) if new_shop else "",
     )
