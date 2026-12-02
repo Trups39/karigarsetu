@@ -240,8 +240,8 @@ const phoneLabel = d => { d = String(d||'');
 // Makers on the home page. Replaced by the live list (/public/makers) when the server is running.
 const MAKER_COLORS = ['#E9D2B4','#D9C2A2','#E4CBA8','#D7BC98'];
 let MAKERS = [
-  {id:'kendra', name:'Kolhapur Chappal Kendra', place:'Kolhapur, Maharashtra', since:'Verified KarigarSetu supplier', designs:['Kolhapuri Classic','Kapshi','Paytan'], facts:[['From ₹480','Per pair'],['20 pairs','Minimum order'],['18 pairs/day','Capacity']], color:'#E9D2B4'},
-  {id:'patil', name:'Patil Chappal Udyog', place:'Kapshi, Kolhapur district', since:'Verified KarigarSetu supplier', designs:['Kapshi','Kachkadi','Pukari'], facts:[['From ₹420','Per pair'],['30 pairs','Minimum order'],['15 pairs/day','Capacity']], color:'#D9C2A2'}
+  {id:'kendra', name:'Kolhapur Chappal Kendra', place:'Kolhapur, Maharashtra', since:'Verified KarigarSetu supplier', designs:['Kolhapuri Classic','Kapshi','Paytan'], facts:[['From ₹480','Per pair'],['20 pairs','Minimum order (all designs together)'],['18 pairs/day','Capacity']], color:'#E9D2B4'},
+  {id:'patil', name:'Patil Chappal Udyog', place:'Kapshi, Kolhapur district', since:'Verified KarigarSetu supplier', designs:['Kapshi','Kachkadi','Pukari'], facts:[['From ₹420','Per pair'],['30 pairs','Minimum order (all designs together)'],['15 pairs/day','Capacity']], color:'#D9C2A2'}
 ];
 
 /* Add a maker's photo by setting img to a data: URI (remote images are blocked in the artifact) */
@@ -338,8 +338,9 @@ function home(){
       <img src="${IMG.pair}" alt="Handmade Kolhapuri chappals with braided straps" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px;display:block">
       <div class="chat-mini">
         <div class="bub r">मला क्लासिक कोल्हापुरी 50 जोड्या हव्यात</div>
-        <div class="bub b">20 pairs ready, 30 to be made. Earliest delivery: 24 Nov. Checking with Shinde Footwear…</div>
-        <div class="bub b"><b>Confirmed by maker.</b> Order KS-1042</div>
+        <div class="bub b">🧾 <b>Quote</b>: 20 pairs ready, 30 to be made. Earliest delivery 24 Nov. Reply हो to send it to the maker.</div>
+        <div class="bub r">हो</div>
+        <div class="bub b">📨 <b>Order request KS-1042</b> sent. ✅ Confirmed once the maker approves.</div>
       </div>
     </div>
   </div></section>
@@ -559,7 +560,7 @@ function overview(){
   const awaiting = S.orders.filter(o=>o.status==='awaiting');
   const upcoming = S.orders.filter(o=>['approved','in_production','ready'].includes(o.status));
   return `<div class="toprow"><div><h2>Good morning</h2><div class="note">Here's what needs your attention today.</div></div>
-    <button class="btn primary" data-act="simulate">Simulate new WhatsApp order</button></div>
+    <button class="btn primary" data-act="simulate">Simulate WhatsApp order request</button></div>
   <div class="kpis">
     <div class="kpi"><small>Pairs ready</small><b>${readyTotal}</b></div>
     <div class="kpi"><small>Pairs in production</small><b>${inProd}</b></div>
@@ -567,21 +568,23 @@ function overview(){
     <div class="kpi"><small>Upcoming deliveries</small><b>${upcoming.length}</b></div>
   </div>
   <h3>Needs your approval</h3>
-  ${awaiting.length ? orderTable(awaiting) : `<div class="card empty">Nothing waiting. New WhatsApp orders will appear here.</div>`}
+  ${awaiting.length ? orderTable(awaiting) : `<div class="card empty">Nothing waiting. New WhatsApp order requests will appear here.</div>`}
   <h3 style="margin-top:24px">Recent activity</h3>
   <div class="card" style="padding:6px 18px">${logList(S.audit.slice(0,5))}</div>`;
 }
 
-function statusLabel(s){ return ({awaiting:'Awaiting you',counter:'Counter-offer sent',approved:'Approved',in_production:'In production',ready:'Ready to ship',delivered:'Delivered',rejected:'Rejected'})[s]; }
+// Same stage names as the WhatsApp messages (backend/app/whatsapp/messages.py)
+function statusLabel(s){ return ({awaiting:'Order request',counter:'Counter offer sent',approved:'Confirmed',in_production:'Being made',ready:'Ready to ship',delivered:'Delivered',rejected:'Cancelled'})[s]; }
+function statusIcon(s){ return ({awaiting:'📨',counter:'🔁',approved:'✅',in_production:'🛠',ready:'📦',delivered:'🚚',rejected:'❌'})[s] || ''; }
 function orderTable(list){
-  return `<table><thead><tr><th>Order</th><th>Retailer</th><th>Design</th><th>Pairs</th><th>Status</th></tr></thead><tbody>
-  ${list.map(o=>`<tr class="click ${S.view==='orders'&&S.selected===o.id?'sel':''}" data-open="${o.id}"><td><b>${o.id}</b><div class="note">${o.created}</div></td><td>${esc(o.retailer)}<div class="note">${o.city} · ${o.lang}</div></td><td>${pname(o.product)}</td><td>${qty(o)}</td><td><span class="pill s-${o.status}">${statusLabel(o.status)}</span></td></tr>`).join('')}
+  return `<table><thead><tr><th>Order</th><th>Shop</th><th>Design</th><th>Pairs</th><th>Status</th></tr></thead><tbody>
+  ${list.map(o=>`<tr class="click ${S.view==='orders'&&S.selected===o.id?'sel':''}" data-open="${o.id}"><td><b>${o.id}</b><div class="note">${o.created}</div></td><td>${esc(o.retailer)}<div class="note">${o.city} · ${o.lang}</div></td><td>${pname(o.product)}</td><td>${qty(o)}</td><td><span class="pill s-${o.status}">${statusIcon(o.status)} ${statusLabel(o.status)}</span></td></tr>`).join('')}
   </tbody></table>`;
 }
 
 function orders(){
   const o = S.orders.find(x=>x.id===S.selected) || S.orders[0];
-  return `<div class="toprow"><h2>Orders</h2><button class="btn" data-act="simulate">Simulate new WhatsApp order</button></div>
+  return `<div class="toprow"><h2>Orders</h2><button class="btn" data-act="simulate">Simulate WhatsApp order request</button></div>
   <div class="split">
     <div>${orderTable(S.orders)}</div>
     <div class="card detail">${o?orderDetail(o):''}</div>
@@ -593,22 +596,22 @@ function orderDetail(o){
   const total = qty(o)*o.price;
   let actions = '';
   if (o.status==='awaiting'){
-    actions = `<div class="actions"><button class="btn ok" data-act="approve">Approve</button><button class="btn" data-act="counter">Propose change</button><button class="btn danger" data-act="reject">Reject</button></div>
+    actions = `<div class="actions"><button class="btn ok" data-act="approve">${o.reqPrice ? `Approve at ${rupee(o.reqPrice)} (shop's price)` : 'Approve'}</button><button class="btn" data-act="counter">Counter offer</button><button class="btn danger" data-act="reject">Decline</button></div>
     ${S.counterOpen?`<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
       <div class="cols" style="gap:12px"><div class="field"><label for="cd">New delivery date</label><input id="cd" type="date" value="${addDays(TODAY,f.days+3).toISOString().slice(0,10)}"></div>
       <div class="field"><label for="cp">Price per pair (₹)</label><input id="cp" type="number" step="1" value="${o.price}"></div></div>
-      <button class="btn primary sm" data-act="sendCounter">Send to retailer</button></div>`:''}`;
+      <button class="btn primary sm" data-act="sendCounter">Send counter offer to shop</button></div>`:''}`;
   } else if (o.status==='counter'){
-    actions = `<div class="actions"><button class="btn ok" data-act="retailerAccept">Simulate retailer accepts</button><button class="btn danger" data-act="retailerDecline">Simulate retailer declines</button></div>`;
+    actions = `<div class="actions"><button class="btn ok" data-act="retailerAccept">Simulate shop accepts</button><button class="btn danger" data-act="retailerDecline">Simulate shop declines</button></div>`;
   } else if (o.status==='approved'){
-    actions = `<div class="actions"><button class="btn primary" data-act="advance" data-to="in_production">Mark in production</button></div>`;
+    actions = `<div class="actions"><button class="btn primary" data-act="advance" data-to="in_production">Mark being made</button></div>`;
   } else if (o.status==='in_production'){
     actions = `<div class="actions"><button class="btn primary" data-act="advance" data-to="ready">Mark ready to ship</button></div>`;
   } else if (o.status==='ready'){
     actions = `<div class="actions"><button class="btn primary" data-act="advance" data-to="delivered">Mark delivered</button></div>`;
   }
   const showFeas = ['awaiting','counter'].includes(o.status);
-  return `<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${o.id}</h3><div class="note">${esc(o.retailer)} · ${o.city} · ordered in ${o.lang}</div></div><span class="pill s-${o.status}">${statusLabel(o.status)}</span></div>
+  return `<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${o.id}</h3><div class="note">${esc(o.retailer)} · ${o.city} · ordered in ${o.lang}</div></div><span class="pill s-${o.status}">${statusIcon(o.status)} ${statusLabel(o.status)}</span></div>
   <p style="margin:12px 0 4px"><b>${pname(o.product)}</b>, ${qty(o)} pairs · ${rupee(o.price)}/pair · <b>${rupee(total)}</b></p>
   ${o.status==='awaiting'&&(o.reqPrice||o.reqDate)?`<p class="note" style="margin:4px 0">Shop's request: ${o.reqPrice?`${rupee(o.reqPrice)}/pair (total ${rupee(qty(o)*o.reqPrice)})`:''}${o.reqPrice&&o.reqDate?', ':''}${o.reqDate?`delivery ${o.reqDate}`:''}. <b>Approve</b> accepts it.</p>`:''}
   ${showFeas?`<div class="feas"><div class="a"><b>${f.ready}</b><small>Ready now</small></div><div class="b"><b>${f.make}</b><small>To make</small></div><div class="c"><b>${o.due||f.date}</b><small>${o.due?'Agreed date':'Earliest delivery'}</small></div></div>
@@ -617,7 +620,7 @@ function orderDetail(o){
   <p class="note" style="margin-top:8px">Calculated from your stock and capacity: ${S.capacity[o.product]} pairs/day, ${S.committed[o.product]} already committed, ${S.buffer} buffer days.</p>`
   :`<p class="note">${o.due?'Delivery date: '+o.due:''}</p>`}
   ${actions}
-  ${S.lastMsg && S.lastMsg.id===o.id?`<div class="wa-msg"><b>WhatsApp sent to retailer</b>\n${esc(S.lastMsg.text)}</div>`:''}`;
+  ${S.lastMsg && S.lastMsg.id===o.id?`<div class="wa-msg"><b>WhatsApp sent to shop</b>\n${esc(S.lastMsg.text)}</div>`:''}`;
 }
 
 function stock(){
@@ -674,7 +677,7 @@ function simulate(){
   log('System', `Feasibility for ${o.id}: ${f.ready} ready, ${f.make} to make, earliest ${f.date}`);
   log('System', `Approval request sent to maker on WhatsApp for ${o.id}`);
   S.selected = o.id; S.view='orders'; S.counterOpen=false;
-  toast(`New order ${o.id} from ${r}`);
+  toast(`New order request ${o.id} from ${r}`);
 }
 function approve(o, viaRetailer){
   const f = feasibility(o);
@@ -685,7 +688,7 @@ function approve(o, viaRetailer){
   if (!viaRetailer) log('Maker', `Approved ${o.id}: ${qty(o)} pairs, ${rupee(o.price)}/pair, delivery ${o.due}`);
   log('System', `Reserved ${f.ready} ready pairs and booked ${f.make} for production`);
   log('System', `Confirmation sent to ${o.retailer} on WhatsApp`);
-  S.lastMsg = {id:o.id, text:`Your order ${o.id} is confirmed by ${S.maker}.\n${pname(o.product)}, ${qty(o)} pairs, ${rupee(qty(o)*o.price)}.\nDelivery by ${o.due}. We'll update you here.`};
+  S.lastMsg = {id:o.id, text:`✅ Order ${o.id} confirmed by ${S.maker}.\n${pname(o.product)}, ${qty(o)} pairs × ${rupee(o.price)} = ${rupee(qty(o)*o.price)}. Delivery by ${o.due}.\nWe'll send updates here.`};
 }
 
 document.addEventListener('click', e=>{
@@ -701,26 +704,26 @@ document.addEventListener('click', e=>{
   switch (a.dataset.act){
     case 'logout': S.loggedIn=false; location.hash='login'; return;
     case 'simulate': simulate(); break;
-    case 'approve': approve(o); S.counterOpen=false; toast(`${o.id} approved. Retailer notified.`); break;
-    case 'reject': o.status='rejected'; log('Maker',`Rejected ${o.id}`); log('System',`Polite decline sent to ${o.retailer} on WhatsApp`);
-      S.lastMsg={id:o.id,text:`Sorry, ${S.maker} can't take order ${o.id} right now. You can try another maker on KarigarSetu.`}; toast(`${o.id} rejected`); break;
+    case 'approve': approve(o); S.counterOpen=false; toast(`${o.id} approved. Shop notified.`); break;
+    case 'reject': o.status='rejected'; log('Maker',`Declined ${o.id}`); log('System',`Polite decline sent to ${o.retailer} on WhatsApp`);
+      S.lastMsg={id:o.id,text:`❌ Sorry, ${S.maker} can't take order request ${o.id}.\nYou can order from another maker on KarigarSetu.`}; toast(`${o.id} declined`); break;
     case 'counter': S.counterOpen=!S.counterOpen; break;
     case 'sendCounter': {
       const d = document.getElementById('cd').value, p = Math.round(+document.getElementById('cp').value);
       if (!d || !p || p<1){ toast('Enter a date and a price first'); return; }
       o.due = fmt(new Date(d+'T09:00:00')); o.price = p; o.status='counter';
-      log('Maker',`Proposed change for ${o.id}: ${rupee(p)}/pair, delivery ${o.due}`);
-      log('System',`Counter-offer sent to ${o.retailer} on WhatsApp`);
-      S.lastMsg={id:o.id,text:`${S.maker} can do order ${o.id} at ${rupee(p)}/pair with delivery by ${o.due}.\nReply YES to confirm or NO to cancel.`};
-      S.counterOpen=false; toast('Counter-offer sent'); break; }
-    case 'retailerAccept': log('Retailer',`Accepted counter-offer for ${o.id}`); approve(o,true); toast(`${o.id} confirmed`); break;
-    case 'retailerDecline': o.status='rejected'; log('Retailer',`Declined counter-offer for ${o.id}`); S.lastMsg=null; break;
+      log('Maker',`Counter offer for ${o.id}: ${rupee(p)}/pair, delivery ${o.due}`);
+      log('System',`Counter offer sent to ${o.retailer} on WhatsApp`);
+      S.lastMsg={id:o.id,text:`🔁 Counter offer for ${o.id}\n${S.maker} can do ${qty(o)} pairs × ${rupee(p)} = ${rupee(qty(o)*p)}, delivery by ${o.due}.\nReply YES to confirm the order or NO to cancel it.`};
+      S.counterOpen=false; toast('Counter offer sent'); break; }
+    case 'retailerAccept': log('Retailer',`Accepted counter offer for ${o.id}`); approve(o,true); toast(`${o.id} confirmed`); break;
+    case 'retailerDecline': o.status='rejected'; log('Retailer',`Declined counter offer for ${o.id}`); S.lastMsg=null; break;
     case 'advance': {
       const to = a.dataset.to; o.status = to;
       if (to==='ready'){ const f=qtyMake(o); S.committed[o.product]=Math.max(0,S.committed[o.product]-f); }
       log('Maker',`${o.id} marked ${statusLabel(to).toLowerCase()}`);
       log('System',`Status update sent to ${o.retailer} on WhatsApp`);
-      S.lastMsg={id:o.id,text:`Update on ${o.id}: ${statusLabel(to)}.`}; break; }
+      S.lastMsg={id:o.id,text:`${statusIcon(to)} ${o.id}: ${statusLabel(to).toLowerCase()}.`}; break; }
   }
   render();
 });
@@ -906,10 +909,10 @@ document.addEventListener('input', e=>{
 let LIVE = false, TOKEN = null;
 const STATUS_IN = {awaiting_maker:'awaiting', counter_offered:'counter'};
 const ACTION_TEXT = {
-  'order.drafted':'AI drafted the order', 'order.feasibility':'Feasibility checked', 'maker.notified':'Approval request sent to maker',
-  'order.approved':'Approved', 'stock.reserved':'Stock reserved', 'retailer.notified':'Retailer notified on WhatsApp',
-  'order.rejected':'Rejected', 'order.counter':'Change proposed', 'counter.accepted':'Retailer accepted the change',
-  'counter.declined':'Retailer declined the change', 'order.in_production':'Marked in production', 'order.ready':'Marked ready to ship',
+  'order.drafted':'Order request created from WhatsApp', 'order.feasibility':'Feasibility checked', 'maker.notified':'Order request sent to maker',
+  'order.approved':'Approved: order confirmed', 'stock.reserved':'Stock reserved', 'retailer.notified':'Shop notified on WhatsApp',
+  'order.rejected':'Declined', 'order.counter':'Counter offer sent', 'counter.accepted':'Shop accepted the counter offer',
+  'counter.declined':'Shop declined the counter offer', 'order.in_production':'Marked being made', 'order.ready':'Marked ready to ship',
   'order.delivered':'Marked delivered', 'stock.updated':'Stock updated', 'product.updated':'Product updated', 'product.added':'Design added',
   'account.signup':'Supplier signed up', 'account.approved':'Supplier account approved', 'account.rejected':'Supplier account rejected',
   'settings.updated':'Settings updated', 'login':'Logged in', 'whatsapp.in':'WhatsApp message received',
@@ -990,7 +993,7 @@ async function loadPublic(){
     CONTACT = {email: info.email || CONTACT.email, whatsapp: info.whatsapp || CONTACT.whatsapp};
     MAKERS = makers.map((m, i) => ({id:'m' + m.id, name:m.name, place:m.place, since:'Verified KarigarSetu supplier',
       designs:m.designs.map(d => d.name), link:m.whatsapp, color:MAKER_COLORS[i % MAKER_COLORS.length],
-      facts:[['From ' + rupee(m.price_from), 'Per pair'], [m.min_order + ' pairs', 'Minimum order'], [m.pairs_per_day + ' pairs/day', 'Capacity']]}));
+      facts:[['From ' + rupee(m.price_from), 'Per pair'], [m.min_order + ' pairs', 'Minimum order (all designs together)'], [m.pairs_per_day + ' pairs/day', 'Capacity']]}));
   } catch (e) { /* keep the built-in sample list */ }
 }
 
@@ -1018,15 +1021,15 @@ async function liveAction(a, o){
     let msg = '';
     if (act === 'simulate'){
       const r = await api('POST', '/api/demo/simulate-order');
-      S.selected = r.code; S.view = 'orders'; msg = `New order ${r.code} from ${r.retailer_name}`;
+      S.selected = r.code; S.view = 'orders'; msg = `New order request ${r.code} from ${r.retailer_name}`;
     } else if (act === 'approve'){
-      await api('POST', `/api/orders/${o.id}/approve`); msg = `${o.id} approved. Retailer notified.`;
+      await api('POST', `/api/orders/${o.id}/approve`); msg = `${o.id} approved. Shop notified.`;
     } else if (act === 'reject'){
-      await api('POST', `/api/orders/${o.id}/reject`, {reason:''}); msg = `${o.id} rejected`;
+      await api('POST', `/api/orders/${o.id}/reject`, {reason:''}); msg = `${o.id} declined`;
     } else if (act === 'sendCounter'){
       const d = document.getElementById('cd').value, p = Math.round(+document.getElementById('cp').value);
       if (!d || !p || p < 1){ toast('Enter a date and a price first'); a.disabled = false; return; }
-      await api('POST', `/api/orders/${o.id}/counter`, {due_date:d, price_per_pair:p}); msg = 'Counter-offer sent to the retailer';
+      await api('POST', `/api/orders/${o.id}/counter`, {due_date:d, price_per_pair:p}); msg = 'Counter offer sent to the shop';
     } else if (act === 'retailerAccept' || act === 'retailerDecline'){
       await api('POST', `/api/demo/orders/${o.id}/retailer-reply`, {accept:act === 'retailerAccept'});
       msg = act === 'retailerAccept' ? `${o.id} confirmed` : `${o.id} cancelled`;
@@ -1036,7 +1039,10 @@ async function liveAction(a, o){
     S.counterOpen = false;
     await refresh();
     if (msg) toast(msg);
-  } catch (e){ toast(e.message); }
+  } catch (e){
+    toast(e.message);
+    await refresh().catch(() => {});  // show what really happened (e.g. it was approved from WhatsApp meanwhile)
+  }
   render();
 }
 

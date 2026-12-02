@@ -21,6 +21,7 @@ def init_db() -> None:
     try:
         SQLModel.metadata.create_all(engine)
         _add_missing_columns()
+        _add_missing_checks()
     except OperationalError as e:
         raise SystemExit(
             f"\nCan't connect to the database at {engine.url.render_as_string(hide_password=True)}\n"
@@ -45,6 +46,26 @@ def _add_missing_columns() -> None:
                 if col.name not in have and col.nullable:
                     kind = col.type.compile(dialect=engine.dialect)
                     conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {kind}'))
+
+
+def _add_missing_checks() -> None:
+    """create_all() adds CHECK constraints only to new tables. On an existing PostgreSQL database, add any that
+    are missing (NOT VALID: old rows are left alone, every new insert and update is checked). SQLite can't add
+    constraints to an existing table; a new SQLite database gets them from create_all()."""
+    from sqlalchemy import CheckConstraint, text
+
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            for c in table.constraints:
+                if not isinstance(c, CheckConstraint) or not c.name:
+                    continue
+                exists = conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": c.name}).first()
+                if not exists:
+                    conn.execute(
+                        text(f'ALTER TABLE "{table.name}" ADD CONSTRAINT "{c.name}" CHECK ({c.sqltext}) NOT VALID')
+                    )
 
 
 def get_session():

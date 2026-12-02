@@ -51,8 +51,12 @@ def committed_pairs(session: Session, product_id: int) -> int:
     return int(session.exec(q).one())
 
 
-def check(session: Session, product: Product, lines: dict[int, int], start: date | None = None) -> Feasibility:
-    """lines = {size: qty}. Returns ready vs to-make split and the earliest delivery date."""
+def check(
+    session: Session, product: Product, lines: dict[int, int], start: date | None = None, check_min: bool = True
+) -> Feasibility:
+    """lines = {size: qty}. Returns ready vs to-make split and the earliest delivery date.
+    check_min=False leaves out the maker's minimum order: the Sales Agent checks it across all the designs a shop
+    orders from that maker in one message (see agents/sales.py)."""
     maker = session.get(Maker, product.maker_id)
     start = start or config.today()
     stock = {s.size: s.ready for s in session.exec(select(Stock).where(Stock.product_id == product.id))}
@@ -74,7 +78,7 @@ def check(session: Session, product: Product, lines: dict[int, int], start: date
         make_total += qty - r
 
     total = ready_total + make_total
-    if total and total < maker.min_order:
+    if check_min and total and total < maker.min_order:
         problems.append(f"Minimum order for {maker.name} is {maker.min_order} pairs")
 
     committed = committed_pairs(session, product.id)

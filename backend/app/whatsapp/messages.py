@@ -1,7 +1,8 @@
 """Fixed WhatsApp messages in English, Marathi and Hindi.
 
-Claude's own replies already follow the person's language. This file covers the messages the
-code sends by itself: approval requests, confirmations, counter-offers, status updates, help text.
+Claude only understands the message and asks for what is missing. Every message that carries an order's
+numbers or stage comes from here, so it reads the same every time: quotes, order requests, counter offers,
+confirmations, status updates, help text.
 
     t("retailer_confirmed", "Marathi", code="KS-1041", ...)
 
@@ -43,27 +44,40 @@ def fmt_date(d: date | None, lang: str = DEFAULT) -> str:
 SIZE_WORD = {"English": "size", "Marathi": "साइज", "Hindi": "साइज़"}
 
 
-def sizes(lines: dict[int, int], lang: str = DEFAULT) -> str:
+def sizes(lines: dict[int, int], lang: str = DEFAULT, sep: str = ", ") -> str:
     word = SIZE_WORD[norm(lang)]
-    return ", ".join(f"{word} {s}: {q}" for s, q in sorted(lines.items()))
+    return sep.join(f"{word} {s}: {q}" for s, q in sorted(lines.items()))
 
 
+# Order stages, the same words everywhere (WhatsApp in 3 languages, dashboard, agents' instructions):
+#   🧾 Quote (कोटेशन)  ->  📨 Order request (ऑर्डर विनंती / ऑर्डर अनुरोध)  ->  🔁 Counter offer (काउंटर ऑफर)
+#   ->  ✅ Order confirmed (कन्फर्म)  ->  🛠 Being made  ->  📦 Ready to ship  ->  🚚 Delivered.   ❌ Cancelled.
+# "Confirmed" is only ever said after the maker approves (or the shop accepts the maker's counter offer).
 STATUS = {
     "awaiting_maker": {
-        "English": "waiting for the maker",
-        "Marathi": "कारागिराच्या मंजुरीची वाट",
-        "Hindi": "कारीगर की मंज़ूरी का इंतज़ार",
+        "English": "order request, waiting for the maker's approval",
+        "Marathi": "ऑर्डर विनंती, कारागिराच्या मंजुरीची वाट",
+        "Hindi": "ऑर्डर अनुरोध, कारीगर की मंज़ूरी का इंतज़ार",
     },
     "counter_offered": {
-        "English": "waiting for your reply",
-        "Marathi": "तुमच्या उत्तराची वाट",
-        "Hindi": "आपके जवाब का इंतज़ार",
+        "English": "counter offer, waiting for the shop's reply",
+        "Marathi": "काउंटर ऑफर, दुकानाच्या उत्तराची वाट",
+        "Hindi": "काउंटर ऑफर, दुकान के जवाब का इंतज़ार",
     },
     "approved": {"English": "confirmed", "Marathi": "कन्फर्म", "Hindi": "कन्फ़र्म"},
-    "in_production": {"English": "in production", "Marathi": "तयार होत आहे", "Hindi": "बन रहा है"},
+    "in_production": {"English": "being made", "Marathi": "बनवणे सुरू आहे", "Hindi": "बन रहा है"},
     "ready": {"English": "ready to ship", "Marathi": "पाठवण्यासाठी तयार", "Hindi": "भेजने के लिए तैयार"},
     "delivered": {"English": "delivered", "Marathi": "पोहोचवली", "Hindi": "पहुंचा दिया गया"},
     "rejected": {"English": "cancelled", "Marathi": "रद्द", "Hindi": "रद्द"},
+}
+ICON = {
+    "awaiting_maker": "📨",
+    "counter_offered": "🔁",
+    "approved": "✅",
+    "in_production": "🛠",
+    "ready": "📦",
+    "delivered": "🚚",
+    "rejected": "❌",
 }
 
 
@@ -71,23 +85,27 @@ def status(value: str, lang: str = DEFAULT) -> str:
     return STATUS.get(value, {}).get(norm(lang), value)
 
 
+def icon(value: str) -> str:
+    return ICON.get(value, "")
+
+
 TEXTS = {
     # ---- to the maker ----
     "maker_new_order": {
         "English": (
-            "New bulk order {code}\nRetailer: {retailer}{city}\n{product}, {total} pairs ({lines})\n"
-            "Ready: {ready} · To make: {to_make}\n"
-            "Proposed delivery: {date} · {price}/pair · total {total_price}{request}\n\n{menu}"
+            "📨 *New order request {code}*\nShop: {retailer}{city}\n{product}, {total} pairs ({lines})\n"
+            "Ready {ready} · To make {to_make}\n"
+            "{price}/pair · total {total_price} · earliest {date}{request}\n\n{menu}"
         ),
         "Marathi": (
-            "नवीन बल्क ऑर्डर {code}\nदुकान: {retailer}{city}\n{product}, {total} जोड्या ({lines})\n"
-            "तयार: {ready} · बनवायच्या: {to_make}\n"
-            "अंदाजे डिलिव्हरी: {date} · {price}/जोडी · एकूण {total_price}{request}\n\n{menu}"
+            "📨 *नवीन ऑर्डर विनंती {code}*\nदुकान: {retailer}{city}\n{product}, {total} जोड्या ({lines})\n"
+            "तयार {ready} · बनवायच्या {to_make}\n"
+            "{price}/जोडी · एकूण {total_price} · सर्वात लवकर {date}{request}\n\n{menu}"
         ),
         "Hindi": (
-            "नया बल्क ऑर्डर {code}\nदुकान: {retailer}{city}\n{product}, {total} जोड़ी ({lines})\n"
-            "तैयार: {ready} · बनानी हैं: {to_make}\n"
-            "अनुमानित डिलीवरी: {date} · {price}/जोड़ी · कुल {total_price}{request}\n\n{menu}"
+            "📨 *नया ऑर्डर अनुरोध {code}*\nदुकान: {retailer}{city}\n{product}, {total} जोड़ी ({lines})\n"
+            "तैयार {ready} · बनानी हैं {to_make}\n"
+            "{price}/जोड़ी · कुल {total_price} · सबसे जल्दी {date}{request}\n\n{menu}"
         ),
     },
     "maker_shop_request": {
@@ -106,26 +124,24 @@ TEXTS = {
         "Hindi": "\nदुकान का अनुरोध: डिलीवरी {date} तक",
     },
     "maker_shop_date_too_early": {
-        "English": "\nShop's request: delivery by {date} (earliest possible is {earliest}; to offer a date, reply 3)",
-        "Marathi": "\nदुकानाची विनंती: डिलिव्हरी {date} पर्यंत (सर्वात लवकर शक्य {earliest}; तारीख सुचवण्यासाठी 3 पाठवा)",
-        "Hindi": "\nदुकान का अनुरोध: डिलीवरी {date} तक (सबसे जल्दी संभव {earliest}; तारीख सुझाने के लिए 3 भेजें)",
+        "English": "\nShop's request: delivery by {date} (earliest possible is {earliest}; for another date, reply *3* counter offer)",
+        "Marathi": "\nदुकानाची विनंती: डिलिव्हरी {date} पर्यंत (सर्वात लवकर शक्य {earliest}; दुसऱ्या तारखेसाठी *3* काउंटर ऑफर)",
+        "Hindi": "\nदुकान का अनुरोध: डिलीवरी {date} तक (सबसे जल्दी संभव {earliest}; दूसरी तारीख के लिए *3* काउंटर ऑफर)",
     },
     "maker_which_order": {
-        "English": "You have {n} orders waiting: {codes}. Add the order code, e.g. {example}",
-        "Marathi": "तुमच्याकडे {n} ऑर्डर मंजुरीसाठी आहेत: {codes}. ऑर्डर कोडसह पाठवा, उदा. {example}",
-        "Hindi": "आपके पास {n} ऑर्डर मंज़ूरी के लिए हैं: {codes}. ऑर्डर कोड के साथ भेजें, जैसे {example}",
+        "English": "{n} order requests are waiting: {codes}. Add the code, e.g. {example}",
+        "Marathi": "{n} ऑर्डर विनंत्या मंजुरीची वाट पाहत आहेत: {codes}. कोडसह पाठवा, उदा. {example}",
+        "Hindi": "{n} ऑर्डर अनुरोध मंज़ूरी का इंतज़ार कर रहे हैं: {codes}. कोड के साथ भेजें, जैसे {example}",
     },
     "maker_menu": {
-        "English": "Reply 1 to approve, 2 to reject, 3 to propose a change.",
-        "Marathi": "मंजुरीसाठी 1, नाकारण्यासाठी 2, बदल सुचवण्यासाठी 3 पाठवा.",
-        "Hindi": "मंज़ूरी के लिए 1, मना करने के लिए 2, बदलाव के लिए 3 भेजें.",
+        "English": "Reply: *1* approve · *2* decline · *3* counter offer",
+        "Marathi": "उत्तर द्या: *1* मंजूर · *2* नाकारा · *3* काउंटर ऑफर",
+        "Hindi": "जवाब दें: *1* मंज़ूर · *2* मना करें · *3* काउंटर ऑफर",
     },
     "maker_menu_request": {
-        "English": (
-            "Reply 1 to approve with the shop's request ({summary}), 2 to reject, 3 to propose something else."
-        ),
-        "Marathi": "दुकानाची विनंती मान्य करून मंजुरीसाठी 1 ({summary}), नाकारण्यासाठी 2, वेगळा बदल सुचवण्यासाठी 3 पाठवा.",
-        "Hindi": "दुकान का अनुरोध मानकर मंज़ूरी के लिए 1 ({summary}), मना करने के लिए 2, दूसरा बदल सुझाने के लिए 3 भेजें.",
+        "English": "Reply: *1* approve with the shop's request ({summary}) · *2* decline · *3* counter offer",
+        "Marathi": "उत्तर द्या: *1* दुकानाची विनंती मान्य करून मंजूर ({summary}) · *2* नाकारा · *3* काउंटर ऑफर",
+        "Hindi": "जवाब दें: *1* दुकान का अनुरोध मानकर मंज़ूर ({summary}) · *2* मना करें · *3* काउंटर ऑफर",
     },
     "summary_price": {
         "English": "{price}/pair, total {total_price}",
@@ -133,77 +149,89 @@ TEXTS = {
         "Hindi": "{price}/जोड़ी, कुल {total_price}",
     },
     "summary_date": {"English": "delivery {date}", "Marathi": "डिलिव्हरी {date}", "Hindi": "डिलीवरी {date}"},
+    "per_pair": {"English": "{price}/pair", "Marathi": "{price}/जोडी", "Hindi": "{price}/जोड़ी"},
     "maker_approved": {
-        "English": "Approved {code}: {price}/pair, total {total_price}. The retailer has been told. Delivery by {date}.",
-        "Marathi": "{code} मंजूर: {price}/जोडी, एकूण {total_price}. दुकानदाराला कळवले आहे. डिलिव्हरी {date} पर्यंत.",
-        "Hindi": "{code} मंज़ूर: {price}/जोड़ी, कुल {total_price}. दुकानदार को बता दिया गया है. डिलीवरी {date} तक.",
+        "English": "✅ {code} approved: {price}/pair, total {total_price}. Delivery by {date}. The shop has been told.{accepted}",
+        "Marathi": "✅ {code} मंजूर: {price}/जोडी, एकूण {total_price}. डिलिव्हरी {date} पर्यंत. दुकानाला कळवले.{accepted}",
+        "Hindi": "✅ {code} मंज़ूर: {price}/जोड़ी, कुल {total_price}. डिलीवरी {date} तक. दुकान को बता दिया.{accepted}",
+    },
+    "maker_request_accepted": {
+        "English": "\n(Shop's request accepted: {what}.)",
+        "Marathi": "\n(दुकानाची विनंती मान्य: {what}.)",
+        "Hindi": "\n(दुकान का अनुरोध माना: {what}.)",
     },
     "maker_rejected": {
-        "English": "Rejected {code}. The retailer has been told.",
-        "Marathi": "{code} नाकारली. दुकानदाराला कळवले आहे.",
-        "Hindi": "{code} नामंज़ूर. दुकानदार को बता दिया गया है.",
+        "English": "❌ Order request {code} declined. The shop has been told.",
+        "Marathi": "❌ ऑर्डर विनंती {code} नाकारली. दुकानाला कळवले.",
+        "Hindi": "❌ ऑर्डर अनुरोध {code} नामंज़ूर. दुकान को बता दिया.",
     },
     "maker_counter_sent": {
         "English": (
-            "Counter-offer for {code} sent to the retailer: {price}/pair, total {total_price}, delivery {date}. "
+            "🔁 Counter offer for {code} sent to the shop: {price}/pair, total {total_price}, delivery {date}. "
             "We'll tell you when they reply."
         ),
         "Marathi": (
-            "{code} साठी नवीन प्रस्ताव दुकानदाराला पाठवला: {price}/जोडी, एकूण {total_price}, डिलिव्हरी {date}. "
-            "त्यांचे उत्तर आल्यावर कळवू."
+            "🔁 {code} साठी काउंटर ऑफर दुकानाला पाठवली: {price}/जोडी, एकूण {total_price}, डिलिव्हरी {date}. "
+            "उत्तर आल्यावर कळवू."
         ),
         "Hindi": (
-            "{code} के लिए नया प्रस्ताव दुकानदार को भेज दिया: {price}/जोड़ी, कुल {total_price}, डिलीवरी {date}. "
-            "उनका जवाब आने पर बताएंगे."
+            "🔁 {code} के लिए काउंटर ऑफर दुकान को भेजा: {price}/जोड़ी, कुल {total_price}, डिलीवरी {date}. जवाब आने पर बताएंगे."
         ),
     },
     "maker_counter_accepted": {
         "English": (
-            "{retailer} accepted your offer for {code}: {total} pairs × {price} = {total_price}. "
+            "✅ {retailer} accepted your counter offer for {code}: {total} pairs × {price} = {total_price}. "
             "Order confirmed, delivery by {date}."
         ),
         "Marathi": (
-            "{retailer} यांनी {code} साठी तुमचा प्रस्ताव स्वीकारला: {total} जोड्या × {price} = {total_price}. "
+            "✅ {retailer} यांनी {code} साठी तुमची काउंटर ऑफर स्वीकारली: {total} जोड्या × {price} = {total_price}. "
             "ऑर्डर कन्फर्म, डिलिव्हरी {date} पर्यंत."
         ),
         "Hindi": (
-            "{retailer} ने {code} के लिए आपका प्रस्ताव मान लिया: {total} जोड़ी × {price} = {total_price}. "
+            "✅ {retailer} ने {code} के लिए आपका काउंटर ऑफर मान लिया: {total} जोड़ी × {price} = {total_price}. "
             "ऑर्डर कन्फ़र्म, डिलीवरी {date} तक."
         ),
     },
     "maker_counter_declined": {
-        "English": "{retailer} declined your offer for {code}. The order is cancelled.",
-        "Marathi": "{retailer} यांनी {code} साठी तुमचा प्रस्ताव नाकारला. ऑर्डर रद्द झाली आहे.",
-        "Hindi": "{retailer} ने {code} के लिए आपका प्रस्ताव नहीं माना. ऑर्डर रद्द हो गया है.",
+        "English": "❌ {retailer} declined your counter offer for {code}. The order is cancelled.",
+        "Marathi": "❌ {retailer} यांनी {code} साठी तुमची काउंटर ऑफर नाकारली. ऑर्डर रद्द.",
+        "Hindi": "❌ {retailer} ने {code} के लिए आपका काउंटर ऑफर नहीं माना. ऑर्डर रद्द.",
+    },
+    "maker_status_done": {
+        "English": "{icon} {code}: {status}. The shop has been told.",
+        "Marathi": "{icon} {code}: {status}. दुकानाला कळवले.",
+        "Hindi": "{icon} {code}: {status}. दुकान को बता दिया.",
     },
     "maker_change_help": {
         "English": (
-            "To change {code}, reply like: 3 {code} 2026-12-01 600 "
+            "🔁 To send a counter offer for {code}, reply like: 3 {code} 2026-12-01 600 "
             "(new date and/or price per pair), or use your dashboard."
         ),
         "Marathi": (
-            "{code} बदलण्यासाठी असे पाठवा: 3 {code} 2026-12-01 600 (नवीन तारीख आणि/किंवा प्रति जोडी दर), किंवा डॅशबोर्ड वापरा."
+            "🔁 {code} साठी काउंटर ऑफर पाठवण्यासाठी असे पाठवा: 3 {code} 2026-12-01 600 "
+            "(नवीन तारीख आणि/किंवा प्रति जोडी दर), किंवा डॅशबोर्ड वापरा."
         ),
         "Hindi": (
-            "{code} बदलने के लिए ऐसे भेजें: 3 {code} 2026-12-01 600 (नई तारीख और/या प्रति जोड़ी दाम), या डैशबोर्ड इस्तेमाल करें."
+            "🔁 {code} के लिए काउंटर ऑफर भेजने के लिए ऐसे भेजें: 3 {code} 2026-12-01 600 "
+            "(नई तारीख और/या प्रति जोड़ी दाम), या डैशबोर्ड इस्तेमाल करें."
         ),
     },
     "maker_nothing_pending": {
-        "English": "No order is waiting for your approval.",
-        "Marathi": "मंजुरीसाठी कोणतीही ऑर्डर बाकी नाही.",
-        "Hindi": "मंज़ूरी के लिए कोई ऑर्डर बाकी नहीं है.",
+        "English": "No order request is waiting for your approval.",
+        "Marathi": "मंजुरीसाठी कोणतीही ऑर्डर विनंती बाकी नाही.",
+        "Hindi": "मंज़ूरी के लिए कोई ऑर्डर अनुरोध बाकी नहीं है.",
     },
     "maker_help_offline": {
         "English": (
-            "Reply 1 to approve, 2 to reject or 3 to propose a change. "
+            "Reply: *1* approve · *2* decline · *3* counter offer. "
             "(The assistant for other requests is offline right now. Your dashboard has everything.)"
         ),
         "Marathi": (
-            "मंजुरीसाठी 1, नाकारण्यासाठी 2, बदलासाठी 3 पाठवा. (इतर कामांसाठीचा सहाय्यक सध्या बंद आहे. सर्व माहिती डॅशबोर्डवर आहे.)"
+            "उत्तर द्या: *1* मंजूर · *2* नाकारा · *3* काउंटर ऑफर. "
+            "(इतर कामांसाठीचा सहाय्यक सध्या बंद आहे. सर्व माहिती डॅशबोर्डवर आहे.)"
         ),
         "Hindi": (
-            "मंज़ूरी के लिए 1, मना करने के लिए 2, बदलाव के लिए 3 भेजें. "
-            "(बाकी कामों के लिए सहायक अभी बंद है. सारी जानकारी डैशबोर्ड पर है.)"
+            "जवाब दें: *1* मंज़ूर · *2* मना करें · *3* काउंटर ऑफर. (बाकी कामों के लिए सहायक अभी बंद है. सारी जानकारी डैशबोर्ड पर है.)"
         ),
     },
     "maker_agent_gave_up": {
@@ -221,56 +249,193 @@ TEXTS = {
         ),
         "Hindi": ("नमस्ते {name}! {business} को KarigarSetu पर मंज़ूरी मिल गई है. अपने ईमेल और पासवर्ड से डैशबोर्ड पर लॉगिन करें."),
     },
-    # ---- to the retailer ----
-    "retailer_confirmed": {
+    # ---- to the shop (retailer) ----
+    "quote_block": {
         "English": (
-            "Your order {code} is confirmed by {maker}.\n{product}, {total} pairs × {price} = {total_price}.\n"
-            "Delivery by {date}. We'll send updates here."
+            "🧾 *Quote{n}* (not an order yet)\n{maker}, {place} · {product}\n{pairs}\n"
+            "Ready now {ready} · To be made {to_make}\n{price}/pair · Total *{total_price}*\n"
+            "Earliest delivery: {date}{requests}"
         ),
         "Marathi": (
-            "तुमची ऑर्डर {code} {maker} यांनी कन्फर्म केली आहे.\n{product}, {total} जोड्या × {price} = {total_price}.\n"
-            "डिलिव्हरी {date} पर्यंत. पुढील अपडेट इथेच पाठवू."
+            "🧾 *कोटेशन{n}* (ही अजून ऑर्डर नाही)\n{maker}, {place} · {product}\n{pairs}\n"
+            "आत्ता तयार {ready} · बनवायच्या {to_make}\n{price}/जोडी · एकूण *{total_price}*\n"
+            "सर्वात लवकर डिलिव्हरी: {date}{requests}"
         ),
         "Hindi": (
-            "आपका ऑर्डर {code} {maker} ने कन्फ़र्म कर दिया है.\n{product}, {total} जोड़ी × {price} = {total_price}.\n"
-            "डिलीवरी {date} तक. आगे के अपडेट यहीं भेजेंगे."
+            "🧾 *कोटेशन{n}* (यह अभी ऑर्डर नहीं है)\n{maker}, {place} · {product}\n{pairs}\n"
+            "अभी तैयार {ready} · बनानी हैं {to_make}\n{price}/जोड़ी · कुल *{total_price}*\n"
+            "सबसे जल्दी डिलीवरी: {date}{requests}"
+        ),
+    },
+    "pairs_many": {
+        "English": "{lines} = {total} pairs",
+        "Marathi": "{lines} = {total} जोड्या",
+        "Hindi": "{lines} = {total} जोड़ी",
+    },
+    "pairs_one": {
+        "English": "{size}: {total} pairs",
+        "Marathi": "{size}: {total} जोड्या",
+        "Hindi": "{size}: {total} जोड़ी",
+    },
+    "quote_req_price": {
+        "English": "\nYou asked {price}/pair: the maker will decide. Until then the price is {list_price}.",
+        "Marathi": "\nतुम्ही मागितलेला दर {price}/जोडी: कारागीर ठरवतील. तोपर्यंत दर {list_price}.",
+        "Hindi": "\nआपने {price}/जोड़ी माँगा है: कारीगर तय करेंगे. तब तक दाम {list_price}.",
+    },
+    "quote_req_date": {
+        "English": "\nYou asked for delivery by {date}: the maker will confirm.",
+        "Marathi": "\nतुम्ही मागितलेली तारीख {date}: कारागीर कन्फर्म करतील.",
+        "Hindi": "\nआपकी माँगी तारीख {date}: कारीगर कन्फ़र्म करेंगे.",
+    },
+    "quote_req_date_too_early": {
+        "English": "\nYou asked for {date}: the earliest possible is {earliest}.",
+        "Marathi": "\nतुम्ही मागितलेली तारीख {date}: सर्वात लवकर शक्य {earliest}.",
+        "Hindi": "\nआपकी माँगी तारीख {date}: सबसे जल्दी संभव {earliest}.",
+    },
+    "quote_footer": {
+        "English": "Reply *YES* to send this to the maker, *NO* to cancel, or tell me what to change.",
+        "Marathi": "कारागिराकडे पाठवण्यासाठी *हो*, रद्द करण्यासाठी *नाही* पाठवा, किंवा काय बदलायचे ते सांगा.",
+        "Hindi": "कारीगर को भेजने के लिए *हां*, रद्द करने के लिए *नहीं* भेजें, या बताइए क्या बदलना है.",
+    },
+    "quote_footer_many": {
+        "English": (
+            "Reply *YES* to send all {n} ({n} separate order requests), *NO* to cancel, or tell me what to change."
+        ),
+        "Marathi": (
+            "सगळी {n} पाठवण्यासाठी *हो* पाठवा ({n} वेगळ्या ऑर्डर विनंत्या जातील), "
+            "रद्द करण्यासाठी *नाही*, किंवा काय बदलायचे ते सांगा."
+        ),
+        "Hindi": ("सभी {n} भेजने के लिए *हां* भेजें ({n} अलग ऑर्डर अनुरोध जाएंगे), रद्द करने के लिए *नहीं*, या बताइए क्या बदलना है."),
+    },
+    "below_minimum": {
+        "English": (
+            "{maker} takes orders of at least {minimum} pairs (all designs together); this is {total}. "
+            "Add pairs or another design from them and I'll send a new quote."
+        ),
+        "Marathi": (
+            "{maker} कडे किमान {minimum} जोड्यांची ऑर्डर लागते (सगळ्या डिझाइन मिळून); ही {total} जोड्यांची आहे. "
+            "जोड्या किंवा त्यांची दुसरी डिझाइन वाढवा, मग नवीन कोटेशन पाठवतो."
+        ),
+        "Hindi": (
+            "{maker} कम से कम {minimum} जोड़ी का ऑर्डर लेते हैं (सारे डिज़ाइन मिलाकर); यह {total} जोड़ी है. "
+            "जोड़ी या उनका दूसरा डिज़ाइन जोड़िए, फिर नया कोटेशन भेजूंगा."
+        ),
+    },
+    "order_request_failed": {
+        "English": "❌ {product}: could not be sent (stock or capacity changed). Ask me for a new quote.",
+        "Marathi": "❌ {product}: पाठवता आली नाही (स्टॉक किंवा क्षमता बदलली). नवीन कोटेशन मागा.",
+        "Hindi": "❌ {product}: भेजा नहीं जा सका (स्टॉक या क्षमता बदली). नया कोटेशन माँगिए.",
+    },
+    "grand_total": {
+        "English": "*All {n} together: {total} pairs · {total_price}*",
+        "Marathi": "*सगळी {n} मिळून: {total} जोड्या · {total_price}*",
+        "Hindi": "*सभी {n} मिलाकर: {total} जोड़ी · {total_price}*",
+    },
+    "quote_changed": {
+        "English": "⚠️ The price or delivery date changed since your quote, so nothing was sent yet. "
+        "Here is the new quote: reply *YES* again to send it.",
+        "Marathi": "⚠️ तुमच्या कोटेशननंतर दर किंवा डिलिव्हरी तारीख बदलली, म्हणून अजून काहीही पाठवले नाही. "
+        "नवीन कोटेशन खाली आहे: पाठवण्यासाठी पुन्हा *हो* पाठवा.",
+        "Hindi": "⚠️ आपके कोटेशन के बाद दाम या डिलीवरी की तारीख बदल गई, इसलिए अभी कुछ नहीं भेजा. "
+        "नया कोटेशन नीचे है: भेजने के लिए फिर से *हां* भेजें.",
+    },
+    "quote_cancelled": {
+        "English": "🧾 Quote cancelled. Nothing was sent to the maker. Message me any time for a new quote.",
+        "Marathi": "🧾 कोटेशन रद्द. कारागिराकडे काहीही पाठवले नाही. नवीन कोटेशनसाठी कधीही मेसेज करा.",
+        "Hindi": "🧾 कोटेशन रद्द. कारीगर को कुछ नहीं भेजा गया. नए कोटेशन के लिए कभी भी मैसेज करें.",
+    },
+    "order_request_block": {
+        "English": "📨 *Order request {code}* sent to {maker}.\n{product}, {total} pairs × {price} = {total_price}.{requests}",
+        "Marathi": "📨 *ऑर्डर विनंती {code}* {maker} कडे पाठवली.\n{product}, {total} जोड्या × {price} = {total_price}.{requests}",
+        "Hindi": "📨 *ऑर्डर अनुरोध {code}* {maker} को भेजा गया.\n{product}, {total} जोड़ी × {price} = {total_price}.{requests}",
+    },
+    "order_request_short": {
+        "English": "📨 *Order request {codes}* sent to the maker. *Not confirmed yet:* we'll message you here.",
+        "Marathi": "📨 *ऑर्डर विनंती {codes}* कारागिराकडे पाठवली. *अजून कन्फर्म नाही:* उत्तर आल्यावर इथे कळवू.",
+        "Hindi": "📨 *ऑर्डर अनुरोध {codes}* कारीगर को भेजा गया. *अभी कन्फ़र्म नहीं:* जवाब आते ही यहीं बताएंगे.",
+    },
+    "order_request_wish": {
+        "English": "\nYour request ({what}) has been passed to the maker.",
+        "Marathi": "\nतुमची विनंती ({what}) कारागिराला कळवली आहे.",
+        "Hindi": "\nआपका अनुरोध ({what}) कारीगर को भेज दिया गया है.",
+    },
+    "order_request_footer": {
+        "English": "*Not confirmed yet:* the maker will approve, change or decline it. We'll message you here.",
+        "Marathi": "*अजून कन्फर्म नाही:* कारागीर मंजूर करतील, बदल सुचवतील किंवा नाकारतील. उत्तर आल्यावर इथे कळवू.",
+        "Hindi": "*अभी कन्फ़र्म नहीं:* कारीगर मंज़ूर करेंगे, बदलाव सुझाएंगे या मना करेंगे. जवाब आते ही यहीं बताएंगे.",
+    },
+    "retailer_status": {
+        "English": "{icon} *{code}* · {status}\n{product}, {total} pairs × {price} = {total_price}{when}",
+        "Marathi": "{icon} *{code}* · {status}\n{product}, {total} जोड्या × {price} = {total_price}{when}",
+        "Hindi": "{icon} *{code}* · {status}\n{product}, {total} जोड़ी × {price} = {total_price}{when}",
+    },
+    "when_due": {
+        "English": "\nDelivery by {date}",
+        "Marathi": "\nडिलिव्हरी {date} पर्यंत",
+        "Hindi": "\nडिलीवरी {date} तक",
+    },
+    "when_earliest": {
+        "English": "\nEarliest delivery: {date}",
+        "Marathi": "\nसर्वात लवकर डिलिव्हरी: {date}",
+        "Hindi": "\nसबसे जल्दी डिलीवरी: {date}",
+    },
+    "retailer_confirmed": {
+        "English": (
+            "✅ *Order {code} confirmed* by {maker}.\n{product}, {total} pairs × {price} = {total_price}. "
+            "Delivery by {date}.\nWe'll send updates here."
+        ),
+        "Marathi": (
+            "✅ *ऑर्डर {code} कन्फर्म* — {maker} यांनी मंजूर केली.\n{product}, {total} जोड्या × {price} = {total_price}. "
+            "डिलिव्हरी {date} पर्यंत.\nपुढील अपडेट इथेच पाठवू."
+        ),
+        "Hindi": (
+            "✅ *ऑर्डर {code} कन्फ़र्म* — {maker} ने मंज़ूर किया.\n{product}, {total} जोड़ी × {price} = {total_price}. "
+            "डिलीवरी {date} तक.\nआगे के अपडेट यहीं भेजेंगे."
         ),
     },
     "retailer_declined": {
-        "English": "Sorry, {maker} can't take order {code} right now.{reason} You can try another maker on KarigarSetu.",
+        "English": (
+            "❌ Sorry, {maker} can't take order request {code}.{reason}\nYou can order from another maker on KarigarSetu."
+        ),
         "Marathi": (
-            "माफ करा, {maker} सध्या ऑर्डर {code} घेऊ शकत नाहीत.{reason} "
+            "❌ माफ करा, {maker} ऑर्डर विनंती {code} स्वीकारू शकत नाहीत.{reason}\n"
             "तुम्ही KarigarSetu वरील दुसऱ्या कारागिराकडे ऑर्डर देऊ शकता."
         ),
         "Hindi": (
-            "माफ़ कीजिए, {maker} अभी ऑर्डर {code} नहीं ले सकते.{reason} आप KarigarSetu पर किसी दूसरे कारीगर को ऑर्डर दे सकते हैं."
+            "❌ माफ़ कीजिए, {maker} ऑर्डर अनुरोध {code} स्वीकार नहीं कर सकते.{reason}\n"
+            "आप KarigarSetu पर किसी दूसरे कारीगर से ऑर्डर कर सकते हैं."
         ),
     },
     "reason": {"English": " Reason: {reason}.", "Marathi": " कारण: {reason}.", "Hindi": " कारण: {reason}."},
     "retailer_counter": {
         "English": (
-            "{maker} can do order {code} ({total} pairs) at {price}/pair, total {total_price}, "
-            "delivery by {date}.{note}\nReply YES to confirm or NO to cancel."
+            "🔁 *Counter offer for {code}*\n{maker} can do {total} pairs × {price} = {total_price}, "
+            "delivery by {date}.{note}\nReply *YES* to confirm the order or *NO* to cancel it."
         ),
         "Marathi": (
-            "{maker} ऑर्डर {code} ({total} जोड्या) {price}/जोडी दराने करू शकतात, एकूण {total_price}, "
-            "डिलिव्हरी {date} पर्यंत.{note}\nकन्फर्म करण्यासाठी 'हो' आणि रद्द करण्यासाठी 'नाही' पाठवा."
+            "🔁 *{code} साठी काउंटर ऑफर* (कारागिराचा नवा दर/तारीख)\n{maker} {total} जोड्या × {price} = {total_price}, "
+            "डिलिव्हरी {date} पर्यंत करू शकतात.{note}\nऑर्डर कन्फर्म करण्यासाठी *हो*, रद्द करण्यासाठी *नाही* पाठवा."
         ),
         "Hindi": (
-            "{maker} ऑर्डर {code} ({total} जोड़ी) {price}/जोड़ी पर कर सकते हैं, कुल {total_price}, "
-            "डिलीवरी {date} तक.{note}\nकन्फ़र्म करने के लिए 'हां' और रद्द करने के लिए 'नहीं' भेजें."
+            "🔁 *{code} के लिए काउंटर ऑफर* (कारीगर का नया दाम/तारीख)\n{maker} {total} जोड़ी × {price} = {total_price}, "
+            "डिलीवरी {date} तक कर सकते हैं.{note}\nऑर्डर कन्फ़र्म करने के लिए *हां*, रद्द करने के लिए *नहीं* भेजें."
         ),
     },
     "note": {"English": "\nNote: {note}", "Marathi": "\nटीप: {note}", "Hindi": "\nनोट: {note}"},
+    "retailer_which_counter": {
+        "English": "You have {n} counter offers open: {codes}. Reply with the code, e.g. *{example}*.",
+        "Marathi": "तुमच्या {n} काउंटर ऑफर उत्तराच्या प्रतीक्षेत आहेत: {codes}. कोडसह उत्तर द्या, उदा. *{example}*.",
+        "Hindi": "आपके {n} काउंटर ऑफर जवाब के इंतज़ार में हैं: {codes}. कोड के साथ जवाब दें, जैसे *{example}*.",
+    },
     "retailer_cancelled": {
-        "English": "OK, order {code} is cancelled.",
-        "Marathi": "ठीक आहे, ऑर्डर {code} रद्द केली आहे.",
-        "Hindi": "ठीक है, ऑर्डर {code} रद्द कर दिया गया है.",
+        "English": "❌ *Order {code} cancelled*: you declined the counter offer.",
+        "Marathi": "❌ *ऑर्डर {code} रद्द*: तुम्ही काउंटर ऑफर नाकारली.",
+        "Hindi": "❌ *ऑर्डर {code} रद्द*: आपने काउंटर ऑफर नहीं माना.",
     },
     "status_update": {
-        "English": "Update on {code}: {status}.",
-        "Marathi": "ऑर्डर {code} अपडेट: {status}.",
-        "Hindi": "ऑर्डर {code} अपडेट: {status}.",
+        "English": "{icon} *{code}*: {status}.",
+        "Marathi": "{icon} *ऑर्डर {code}*: {status}.",
+        "Hindi": "{icon} *ऑर्डर {code}*: {status}.",
     },
     "retailer_offline": {
         "English": "Thanks for your message! Our order assistant is offline right now. The maker will get back to you soon.",

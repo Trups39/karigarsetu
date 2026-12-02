@@ -16,6 +16,7 @@ from ..core import config
 from ..core.models import Maker, Order, OrderStatus, Product, Stock
 from ..services import audit, feasibility, inventory, orders
 from ..whatsapp import messages as i18n
+from ..whatsapp import replies
 from .base import run_agent_loop
 
 SYSTEM = """You are the operations assistant for {maker} ({place}) on KarigarSetu, on WhatsApp.
@@ -23,12 +24,17 @@ The maker uses you to manage bulk orders from retailers, ready stock and product
 Today is {today}.
 
 Rules:
-- Reply in the maker's language (Marathi, Hindi, English or a mix), short, like a WhatsApp message.
-  If the message is too short to tell (e.g. "approve kar", "ok", "1"), reply in {language}.
+- Reply in the maker's language, short, like a WhatsApp message. This maker's language is {language}.
+  Marathi written in English letters ("add kar", "aahe", "jodi", "tayar", "kar") is Marathi, not Hindi.
+  Reply in {language} unless the maker clearly writes in another language.
 - WhatsApp formatting only: *single stars* for bold, no **double stars**, no # headings, no tables.
 - Never show technical words like tool names or status codes (awaiting_maker, in_production); say them plainly
-  (e.g. "मंजुरीची वाट", "तयार होत आहे"). Order codes like KS-1041 are fine.
-- Don't explain your reasoning; just say what you found or did.
+  (e.g. "मंजुरीची वाट", "बनवणे सुरू आहे"). Order codes like KS-1041 are fine.
+- Words (use exactly these): a new order from a shop is an order request (ऑर्डर विनंती / ऑर्डर अनुरोध) until the
+  maker approves it; then it is confirmed (कन्फर्म). A different price or date sent to the shop is a counter offer
+  (काउंटर ऑफर, tool propose_change). Stages after that: being made (बनवणे सुरू आहे), ready to ship
+  (पाठवण्यासाठी तयार), delivered (पोहोचवली). Say "shop" (दुकान), not retailer.
+- Don't explain your reasoning and never show calculations ("6+8+9 = 23"); just say the result.
 - In Marathi say "जोड्या" for pairs (one pair = "जोडी").
 - Always check with the tools first (list_orders / get_order). Never rely on what was said earlier in the chat:
   orders, stock and statuses may have changed since.
@@ -44,11 +50,16 @@ Rules:
   Pairs per day is 5 and sizes are 6-10 unless the maker says otherwise. Stock starts at 0, so after adding,
   say so and offer to set the ready pairs (use the design code that add_design returns).
 - Dates: turn "5 December" or "पुढच्या सोमवारी" into YYYY-MM-DD, using today's date. Assume the next upcoming date.
-- Approving with a different delivery date is fine. A different price is a change the retailer must accept:
+- Approving with a different delivery date is fine. A different price is a counter offer the shop must accept:
   use propose_change, not approve_order.
-- If an order has shop_requested_price or shop_requested_date, approve_order accepts them (the order gets the
-  shop's price and date). Say so when the maker approves. If the maker wants something else, use propose_change.
-- After a change, confirm in one line what was done (and say the retailer was notified, if they were).
+- If an order has shop_requested_price, approving gives the shop that price. Only set accept_shop_price=true when
+  the maker clearly accepted the shop's price ("dukandarachi 500 chi offer manya"). If the maker just says
+  "approve" without mentioning the price, ask first: approve at the shop's price, or send a counter offer at the
+  list price? The code refuses approve_order on such an order without accept_shop_price=true.
+- A shop_requested_date is accepted by approving, unless the maker gives their own date.
+- When approve_order, reject_order, propose_change or update_order_status succeeds, the system sends the maker
+  a fixed confirmation (it says sent_by_system); your text is not shown, so just reply "OK".
+- After any other change, confirm in one line what was done.
 - If a tool returns an error, explain it simply and suggest what to do.
 
 This maker's designs (code: name):
@@ -74,10 +85,20 @@ TOOLS = [
     },
     {
         "name": "approve_order",
-        "description": "Approve a pending order. Optionally set the delivery date (YYYY-MM-DD).",
+        "description": (
+            "Approve a pending order request. Optionally set the delivery date (YYYY-MM-DD). If the shop asked for "
+            "a different price, set accept_shop_price=true only when the maker accepted that price."
+        ),
         "input_schema": {
             "type": "object",
-            "properties": {"order_code": _order_code, "due_date": {"type": "string", "format": "date"}},
+            "properties": {
+                "order_code": _order_code,
+                "due_date": {"type": "string", "format": "date"},
+                "accept_shop_price": {
+                    "type": "boolean",
+                    "description": "The maker accepted the shop's requested price (needed when there is one)",
+                },
+            },
             "required": ["order_code"],
         },
     },
@@ -202,6 +223,16 @@ WRITE_TOOLS = {
 }
 
 
+# Fixed confirmations for order decisions made in this message (maker id -> texts). They replace Claude's own
+# reply, so "approved", "counter offer sent" and stage changes read the same as the 1/2/3 quick replies.
+_done_now: dict[int, list[str]] = {}
+SENT = {"sent_by_system": True, "note": "The maker gets the fixed confirmation. Reply just: OK"}
+
+
+def _done(maker: Maker, text: str) -> None:
+    _done_now.setdefault(maker.id, []).append(text)
+
+
 def _date(value: str | None) -> date | None:
     return date.fromisoformat(value) if value else None
 
@@ -226,6 +257,7 @@ def _order_summary(session: Session, o: Order) -> dict:
 
 
 def run_tool(session: Session, maker: Maker, name: str, args: dict, message: str) -> dict:
+    lang = maker.language
     try:
         if name in WRITE_TOOLS:  # record what the agent did and why, before doing it
             audit.log(
@@ -256,15 +288,36 @@ def run_tool(session: Session, maker: Maker, name: str, args: dict, message: str
                 ).as_dict()
             return out
         if name == "approve_order":
-            o = orders.approve(
-                session, orders.get_by_code(session, args["order_code"], maker.id), due_date=_date(args.get("due_date"))
+            o = orders.get_by_code(session, args["order_code"], maker.id)
+            if (
+                o.requested_price is not None
+                and o.requested_price != o.price_per_pair
+                and o.status == OrderStatus.awaiting_maker
+                and args.get("accept_shop_price") is not True
+            ):  # the KS-1041 lesson: never hand the shop a lower price the maker didn't clearly accept
+                return {
+                    "error": "Not approved. The shop asked for a different price.",
+                    "ask_the_maker": (
+                        f"Approve at the shop's ₹{o.requested_price}/pair (approve_order with "
+                        f"accept_shop_price=true), or send a counter offer at ₹{o.price_per_pair}/pair "
+                        "(propose_change)?"
+                    ),
+                    **_order_summary(session, o),
+                }
+            o = orders.approve(session, o, due_date=_date(args.get("due_date")))
+            _done(
+                maker,
+                replies.safely(
+                    lambda: replies.maker_approved(session, o, lang), replies.maker_stage(o, lang), "approval"
+                ),
             )
-            return {"done": True, "retailer_notified": True, **_order_summary(session, o)}
+            return {"done": True, "retailer_notified": True, **SENT, **_order_summary(session, o)}
         if name == "reject_order":
             o = orders.reject(
                 session, orders.get_by_code(session, args["order_code"], maker.id), args.get("reason", "")
             )
-            return {"done": True, "retailer_notified": True, **_order_summary(session, o)}
+            _done(maker, replies.maker_declined(o, lang))
+            return {"done": True, "retailer_notified": True, **SENT, **_order_summary(session, o)}
         if name == "propose_change":
             o = orders.counter(
                 session,
@@ -273,12 +326,25 @@ def run_tool(session: Session, maker: Maker, name: str, args: dict, message: str
                 args.get("price_per_pair"),
                 args.get("note", ""),
             )
-            return {"done": True, "retailer_notified": True, "waiting_for_retailer": True, **_order_summary(session, o)}
+            _done(
+                maker,
+                replies.safely(
+                    lambda: replies.maker_counter_sent(session, o, lang), replies.maker_stage(o, lang), "counter offer"
+                ),
+            )
+            return {
+                "done": True,
+                "retailer_notified": True,
+                "waiting_for_shop": True,
+                **SENT,
+                **_order_summary(session, o),
+            }
         if name == "update_order_status":
             o = orders.advance(
                 session, orders.get_by_code(session, args["order_code"], maker.id), OrderStatus(args["to"])
             )
-            return {"done": True, "retailer_notified": True, **_order_summary(session, o)}
+            _done(maker, replies.maker_stage(o, lang))
+            return {"done": True, "retailer_notified": True, **SENT, **_order_summary(session, o)}
         if name == "get_stock":
             q = select(Product).where(Product.maker_id == maker.id)
             if args.get("product_code"):
@@ -368,13 +434,18 @@ def handle_maker_message(session: Session, maker: Maker, text: str) -> str:
         language=maker.language or "Marathi",
     )
     maker_id = maker.id
-    return run_agent_loop(
-        session,
-        maker.phone,
-        text,
-        system,
-        TOOLS,
-        execute=lambda name, args: run_tool(session, session.get(Maker, maker_id), name, args, text),
-        give_up=i18n.t("maker_agent_gave_up", maker.language),
-        memory="ops",
-    )
+    _done_now[maker_id] = []
+    try:
+        reply = run_agent_loop(
+            session,
+            maker.phone,
+            text,
+            system,
+            TOOLS,
+            execute=lambda name, args: run_tool(session, session.get(Maker, maker_id), name, args, text),
+            give_up=i18n.t("maker_agent_gave_up", maker.language),
+            memory="ops",
+        )
+        return "\n\n".join(_done_now.get(maker_id) or []) or reply
+    finally:
+        _done_now.pop(maker_id, None)

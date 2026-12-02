@@ -19,15 +19,7 @@ from . import audit, feasibility, notify
 S = OrderStatus
 
 NEXT_STEP = {S.approved: S.in_production, S.in_production: S.ready, S.ready: S.delivered}
-STATUS_TEXT = {
-    S.awaiting_maker: "waiting for the maker",
-    S.counter_offered: "waiting for your reply",
-    S.approved: "confirmed",
-    S.in_production: "in production",
-    S.ready: "ready to ship",
-    S.delivered: "delivered",
-    S.rejected: "cancelled",
-}
+STATUS_TEXT = {s: i18n.status(s.value) for s in S}  # English names of the stages (see whatsapp/messages.py)
 
 
 class OrderError(ValueError):
@@ -60,9 +52,8 @@ def lines_text(lines: dict[int, int]) -> str:
 
 def _require(order: Order, *allowed: OrderStatus) -> None:
     if order.status not in allowed:
-        raise OrderError(
-            f"Order {order.code} is {order.status.value}; this action needs " + " or ".join(a.value for a in allowed)
-        )
+        # e.g. approved a moment ago from WhatsApp while the dashboard still showed the Approve button
+        raise OrderError(f"{order.code} is already {i18n.status(order.status.value)}, so this can't be done now.")
 
 
 def get_by_code(session: Session, code: str, maker_id: int | None = None) -> Order:
@@ -109,10 +100,12 @@ def create(
     retailer_request: str = "",
     requested_price: int | None = None,
     requested_date: date | None = None,
+    check_min: bool = True,
 ) -> tuple[Order, feasibility.Feasibility]:
     """retailer_request: what the shop asked for on top of the quote, in plain words.
     requested_price / requested_date: the same wish as numbers. The order keeps the list price and the
-    earliest date until the maker replies 1 (approve), which accepts the shop's price and date."""
+    earliest date until the maker replies 1 (approve), which accepts the shop's price and date.
+    check_min=False: the caller already checked the maker's minimum across several designs."""
     retailer_request = " ".join((retailer_request or "").split())[:200]
     if requested_price is not None and requested_price < 1:
         raise OrderError("Requested price must be at least ₹1")
@@ -121,7 +114,7 @@ def create(
     product = session.exec(select(Product).where(Product.maker_id == maker_id, Product.code == product_code)).first()
     if not product:
         raise OrderError(f"Maker {maker_id} has no product '{product_code}'")
-    f = feasibility.check(session, product, lines)
+    f = feasibility.check(session, product, lines, check_min=check_min)
     if f.problems:
         raise OrderError("; ".join(f.problems))
     if f.total == 0:
@@ -223,8 +216,26 @@ def create(
 # ---------- maker decisions ----------
 
 
+def _lock_for_approval(session: Session, order: Order) -> Order:
+    """Lock the order and its design's stock rows until commit (SELECT ... FOR UPDATE on PostgreSQL; SQLite
+    already runs one write at a time). Two approvals at the same moment (two phones, WhatsApp and the dashboard,
+    a double tap) then run one after the other: the second sees the first's reserved pairs and the order's new
+    status, so stock is never handed out twice and an order is never approved twice."""
+    fresh = {"populate_existing": True}  # re-read after the lock, not the copy loaded before it
+    order = session.exec(select(Order).where(Order.id == order.id).with_for_update().execution_options(**fresh)).one()
+    session.exec(
+        select(Stock)
+        .where(Stock.product_id == order.product_id)
+        .order_by(Stock.id)  # same lock order everywhere: no deadlocks
+        .with_for_update()
+        .execution_options(**fresh)
+    ).all()
+    return order
+
+
 def approve(session: Session, order: Order, actor: str = "Maker", due_date: date | None = None) -> Order:
     """Maker approves (optionally with their own delivery date), or retailer accepts a counter-offer."""
+    order = _lock_for_approval(session, order)
     _require(order, S.awaiting_maker, S.counter_offered)
     accepted = []
     if actor == "Maker" and order.status == S.awaiting_maker:  # approving accepts the shop's own request
@@ -424,7 +435,7 @@ def advance(session: Session, order: Order, to: OrderStatus) -> Order:
     notify.send(
         session,
         order.retailer_phone,
-        i18n.t("status_update", rl, code=order.code, status=i18n.status(to.value, rl)),
+        i18n.t("status_update", rl, icon=i18n.icon(to.value), code=order.code, status=i18n.status(to.value, rl)),
         order.code,
     )
     session.commit()

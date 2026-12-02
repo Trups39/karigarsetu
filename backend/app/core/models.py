@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Optional
 
+from sqlalchemy import CheckConstraint
 from sqlmodel import Field, SQLModel, UniqueConstraint
 
 
@@ -60,7 +61,11 @@ class Product(SQLModel, table=True):
 
 
 class Stock(SQLModel, table=True):
-    __table_args__ = (UniqueConstraint("product_id", "size"),)
+    # ready can never go below zero, whatever the code does (last line of defence against double booking)
+    __table_args__ = (
+        UniqueConstraint("product_id", "size"),
+        CheckConstraint("ready >= 0", name="stock_ready_not_negative"),
+    )
     id: Optional[int] = Field(default=None, primary_key=True)
     product_id: int = Field(foreign_key="product.id", index=True)
     size: int

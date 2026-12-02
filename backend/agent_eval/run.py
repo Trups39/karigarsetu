@@ -19,7 +19,7 @@ import re
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,10 +45,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlmodel import Session, select  # noqa: E402
 
 from app import seed as seed_mod  # noqa: E402
+from app.agents import sales  # noqa: E402
 from app.core import config  # noqa: E402
 from app.core.db import engine  # noqa: E402
-from app.core.models import Maker, Order, OrderLine, Product, Stock  # noqa: E402
+from app.core.models import Maker, Order, OrderLine, OrderStatus, Product, Retailer, Stock  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services import orders  # noqa: E402
 from app.whatsapp import messages as i18n  # noqa: E402
 
 # Only warnings and errors from the app here; the per-call token lines would mix into the pass/FAIL output.
@@ -56,6 +58,7 @@ logging.getLogger("karigarsetu").setLevel(logging.WARNING)
 logging.getLogger("karigarsetu.agent").setLevel(logging.WARNING)
 
 HEADERS = {"X-Internal-Key": "agent-eval-key"}
+PHONES: dict[str, str] = {}  # filled from cases.json in main()
 DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 GREEN, RED, DIM, END = ("\033[32m", "\033[31m", "\033[2m", "\033[0m") if sys.stdout.isatty() else ("", "", "", "")
 
@@ -90,6 +93,9 @@ def order_fields(s: Session, o: Order) -> dict:
         "total_pairs": sum(ln.qty for ln in s.exec(select(OrderLine).where(OrderLine.order_id == o.id))),
         "proposed_date": o.proposed_date.isoformat() if o.proposed_date else None,
         "due_date": o.due_date.isoformat() if o.due_date else None,
+        "requested_price": o.requested_price,
+        "requested_date": o.requested_date.isoformat() if o.requested_date else None,
+        "retailer_phone": o.retailer_phone,
     }
 
 
@@ -111,8 +117,21 @@ def product_of(s: Session, maker: str, design: str) -> Product:
 # ---------- checks ----------
 
 
-def check_step(s: Session, exp: dict, reply: str, before: dict, last: str | None) -> list[tuple[bool, str]]:
-    sub = lambda v: v.replace("{last}", last or "?") if isinstance(v, str) else v  # noqa: E731
+def fill(text, last: str | None, names: dict):
+    """Replace {last} and {name} (an order saved with setup_order "as") with the order code."""
+    if not isinstance(text, str):
+        return text
+    text = text.replace("{last}", last or "?")
+    for name, code in names.items():
+        text = text.replace("{" + name + "}", code)
+    return text
+
+
+def check_step(
+    s: Session, exp: dict, reply: str, before: dict, last: str | None, names: dict | None = None
+) -> list[tuple[bool, str]]:
+    names = names or {}
+    sub = lambda v: fill(v, last, names)  # noqa: E731
     out = []
     after = snapshot(s)
     created = sorted(set(after) - set(before))
@@ -129,6 +148,8 @@ def check_step(s: Session, exp: dict, reply: str, before: dict, last: str | None
                 f"{', '.join(created) if created else 'none'}",
             )
         )
+    if "new_orders" in exp:
+        out.append((len(created) == exp["new_orders"], f"new orders: expected {exp['new_orders']}, got {len(created)}"))
     if exp.get("orders_unchanged"):
         changed = [c for c in after if before.get(c) != after[c]]
         out.append((not changed, "orders unchanged" if not changed else f"orders changed: {', '.join(changed)}"))
@@ -152,6 +173,34 @@ def check_step(s: Session, exp: dict, reply: str, before: dict, last: str | None
         o = s.exec(select(Order).where(Order.code == code)).first()
         got = o.status.value if o else "missing"
         out.append((got == want, f"{code} status: expected {want}, got {got}"))
+    for code, allowed in (exp.get("status_in") or {}).items():
+        code = sub(code)
+        o = s.exec(select(Order).where(Order.code == code)).first()
+        got = o.status.value if o else "missing"
+        out.append((got in allowed, f"{code} status: expected one of {allowed}, got {got}"))
+    for code, fields in (exp.get("order_fields") or {}).items():
+        code = sub(code)
+        o = s.exec(select(Order).where(Order.code == code)).first()
+        if not o:
+            out.append((False, f"{code}: no such order"))
+            continue
+        got = order_fields(s, o)
+        for f, want in fields.items():
+            out.append((got.get(f) == want, f"{code}.{f}: expected {want}, got {got.get(f)}"))
+    if "retailer" in exp:
+        want = dict(exp["retailer"])
+        phone = PHONES[want.pop("from")]
+        r_ = s.exec(select(Retailer).where(Retailer.phone == phone)).first()
+        if not r_:
+            out.append((False, f"retailer {phone}: not saved"))
+        else:
+            if "name_has" in want:
+                ok = norm(want.pop("name_has")) in norm(r_.name)
+                out.append((ok, f"retailer name: got {r_.name}"))
+            for f, v in want.items():
+                out.append(
+                    (norm(str(getattr(r_, f))) == norm(str(v)), f"retailer.{f}: expected {v}, got {getattr(r_, f)}")
+                )
     for st in exp.get("stock") or []:
         p = product_of(s, st["maker"], st["design"])
         row = s.exec(select(Stock).where(Stock.product_id == p.id, Stock.size == st["size"])).first()
@@ -190,24 +239,57 @@ def fresh_database() -> None:
     seed_mod.reset()
     with Session(engine) as s:
         seed_mod.seed(s)
+    # The Sales Agent keeps the last quote per phone in memory (quote-then-YES). Clear it, or a quote
+    # from the previous scenario could let a "YES" in this one create an order without a new quote.
+    sales._quotes.clear()
+    sales._turns.clear()
+
+
+SHOPS = {  # setup_order "from" -> (shop name, city, language); phones come from cases.json
+    "shop": ("Pune Footwear House", "Pune", "Marathi"),
+    "hindi_shop": ("Nashik Heritage Store", "Nashik", "Hindi"),
+    "english_shop": ("Mumbai Craft Co.", "Mumbai", "English"),
+}
 
 
 def setup_order(client: TestClient, spec: dict, phones: dict) -> str:
+    """Create an order directly (no Claude), optionally with the shop's price/date request,
+    then move it to a later status: approved, in_production, ready or counter_offered."""
+    shop = spec.get("from", "shop")
+    name, city, lang = SHOPS[shop]
     with Session(engine) as s:
         m = maker_by_name(s, spec["maker"])
     body = {
         "maker_id": m.id,
         "product_code": spec["design"],
-        "retailer_name": spec.get("shop_name", "Pune Footwear House"),
-        "retailer_phone": phones["shop"],
-        "city": "Pune",
-        "language": "Marathi",
+        "retailer_name": name,
+        "retailer_phone": phones[shop],
+        "city": city,
+        "language": lang,
         "lines": [{"size": int(k), "qty": v} for k, v in spec["lines"].items()],
+        "requested_price": spec.get("requested_price"),
+        "requested_date": spec.get("requested_date"),
+        "retailer_request": spec.get("retailer_request", ""),
     }
     r = client.post("/internal/orders", json=body, headers=HEADERS)
     if r.status_code != 200:
         raise RuntimeError(f"setup_order failed: {r.text}")
-    return r.json()["order"]["code"]
+    code = r.json()["order"]["code"]
+    status = spec.get("status", "awaiting_maker")
+    with Session(engine) as s:
+        o = orders.get_by_code(s, code)
+        if status == "counter_offered":
+            d = spec.get("counter_date")
+            orders.counter(s, o, date.fromisoformat(d) if d else None, spec.get("counter_price"))
+        elif status != "awaiting_maker":
+            orders.approve(s, o)
+            for step in ("in_production", "ready", "delivered"):
+                if o.status.value == status:
+                    break
+                orders.advance(s, o, OrderStatus(step))
+        if o.status.value != status:
+            raise RuntimeError(f"setup_order: wanted status {status}, got {o.status.value}")
+    return code
 
 
 def run_scenario(client: TestClient, sc: dict, phones: dict, real_key: str) -> dict:
@@ -216,14 +298,18 @@ def run_scenario(client: TestClient, sc: dict, phones: dict, real_key: str) -> d
     config.ANTHROPIC_API_KEY = "" if mode is False else ("sk-ant-wrong-key" if mode == "bad_key" else real_key)
     agent_log = logging.getLogger("karigarsetu.agent")
     agent_log.disabled = mode == "bad_key"  # the expected "invalid key" error would only clutter the output
-    last, results = None, []
+    last, results, names = None, [], {}
     try:
         for step in sc["steps"]:
             if "setup_order" in step:
-                last = setup_order(client, step["setup_order"], phones)
-                results.append({"setup": f"created pending order {last}", "checks": []})
+                spec = step["setup_order"]
+                last = setup_order(client, spec, phones)
+                if spec.get("as"):
+                    names[spec["as"]] = last
+                status = spec.get("status", "awaiting_maker")
+                results.append({"setup": f"created order {last} ({status})", "checks": []})
                 continue
-            say = step["say"].replace("{last}", last or "?")
+            say = fill(step["say"], last, names)
             phone = phones[step["from"]]
             with Session(engine) as s:
                 before = snapshot(s)
@@ -235,7 +321,7 @@ def run_scenario(client: TestClient, sc: dict, phones: dict, real_key: str) -> d
                 if set(snapshot(s)) - set(before):
                     last = newest_order(s).code
                 checks = [(resp.status_code == 200, f"HTTP {resp.status_code}")]
-                checks += check_step(s, step.get("expect", {}), reply, before, last)
+                checks += check_step(s, step.get("expect", {}), reply, before, last, names)
             results.append({"from": step["from"], "say": say, "reply": reply, "secs": secs, "checks": checks})
     except Exception as e:  # noqa: BLE001
         results.append({"error": f"{type(e).__name__}: {e}", "checks": [(False, "scenario crashed")]})
@@ -281,9 +367,48 @@ def write_report(runs: list[dict]) -> Path:
     return path
 
 
+EXPECT_KEYS = {
+    "new_order", "new_orders", "order", "order_if_created", "order_fields", "status", "status_in", "stock",
+    "product", "maker", "retailer", "orders_unchanged", "reply_any", "reply_all", "reply_none", "language",
+    "empty_reply_ok",
+}  # fmt: skip
+SETUP_KEYS = {
+    "maker", "design", "lines", "from", "requested_price", "requested_date", "retailer_request", "status",
+    "counter_price", "counter_date", "as",
+}  # fmt: skip
+
+
+def check_cases(scenarios: list[dict], phones: dict) -> list[str]:
+    """Catch typos in cases.json before spending Claude calls on them."""
+    problems, ids = [], set()
+    for sc in scenarios:
+        if sc["id"] in ids:
+            problems.append(f"{sc['id']}: id used twice")
+        ids.add(sc["id"])
+        for n, step in enumerate(sc["steps"], 1):
+            where = f"{sc['id']} step {n}"
+            if "setup_order" in step:
+                bad = set(step["setup_order"]) - SETUP_KEYS
+                if step["setup_order"].get("from", "shop") not in SHOPS:
+                    bad.add("from=" + step["setup_order"]["from"])
+            else:
+                bad = set(step.get("expect", {})) - EXPECT_KEYS
+                if step.get("from") not in phones:
+                    bad.add("from=" + str(step.get("from")))
+            if bad:
+                problems.append(f"{where}: unknown {', '.join(sorted(bad))}")
+    return problems
+
+
 def main(argv: list[str]) -> int:
     data = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
     scenarios, phones = data["scenarios"], data["phones"]
+    PHONES.update(phones)
+    problems = check_cases(scenarios, phones)
+    if problems:
+        print("cases.json has mistakes (a misspelt check would silently pass):")
+        print("\n".join("  " + p for p in problems))
+        return 2
     if "--list" in argv:
         for sc in scenarios:
             print(f"{sc['id']:4} {sc['name']}")

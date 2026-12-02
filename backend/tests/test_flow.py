@@ -2,6 +2,8 @@
 
 # Test settings (SQLite by default, PostgreSQL with TEST_DATABASE_URL) are in tests/conftest.py.
 
+import os  # noqa: E402
+
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlmodel import SQLModel  # noqa: E402
@@ -119,7 +121,7 @@ def test_counter_offer_accepted_by_retailer(client):
     assert o["status"] == "approved" and o["price_per_pair"] == 600 and o["due_date"] == "2026-12-01"
     assert o["total_price"] == 30000
     to_maker = [m["body"] for m in o["messages"] if m["phone"] == SHINDE]
-    assert "स्वीकारला: 50 जोड्या × ₹600 = ₹30,000" in to_maker[-1]
+    assert "काउंटर ऑफर स्वीकारली: 50 जोड्या × ₹600 = ₹30,000" in to_maker[-1]
 
 
 def test_counter_offer_declined(client):
@@ -129,7 +131,7 @@ def test_counter_offer_declined(client):
     client.post("/internal/simulate-message", json={"phone": RETAILER, "body": "no"}, headers=INTERNAL)
     o = client.get(f"/api/orders/{code}", headers=h).json()
     assert o["status"] == "rejected"
-    assert "नाकारला" in [m["body"] for m in o["messages"] if m["phone"] == SHINDE][-1]
+    assert "काउंटर ऑफर नाकारली" in [m["body"] for m in o["messages"] if m["phone"] == SHINDE][-1]
 
 
 def test_maker_whatsapp_counter_with_date_and_price(client):
@@ -256,14 +258,16 @@ def test_agent_quotes_first_and_creates_the_order_only_after_the_shops_yes(clien
     r = client.post(
         "/internal/simulate-message", json={"phone": RETAILER, "body": "मला क्लासिक 50 जोड्या हव्यात"}, headers=INTERNAL
     )
-    assert "हो / नाही" in r.json()["reply"]
+    quote = r.json()["reply"]  # the fixed quote, not Claude's own text
+    assert quote.startswith("🧾 *कोटेशन* (ही अजून ऑर्डर नाही)") and "हो / नाही" not in quote
+    assert "आत्ता तयार 20 · बनवायच्या 30" in quote and "₹550/जोडी · एकूण *₹27,500*" in quote
     assert '"ready": 20' in seen_tool_results[0] and "Not created" in seen_tool_results[1]
     assert client.get("/api/orders", headers=h).json() == []  # nothing sent to the maker yet
 
     r = client.post(
         "/internal/simulate-message", json={"phone": RETAILER, "body": "हो, 520 ला जमेल का?"}, headers=INTERNAL
     )
-    assert "KS-1041" in r.json()["reply"] and "KS-1041" in seen_tool_results[2]
+    assert "📨 *ऑर्डर विनंती KS-1041*" in r.json()["reply"] and "will be sent" in seen_tool_results[2]
     o = client.get("/api/orders", headers=h).json()[0]
     assert (o["code"], o["retailer_phone"], o["price_per_pair"]) == ("KS-1041", RETAILER, 550)  # list price kept
     to_maker = client.get("/api/messages", headers=h).json()
@@ -280,12 +284,12 @@ def test_create_order_needs_a_matching_quote_from_an_earlier_message():
     assert sales.run_tool(
         None, "create_order", {**args, "retailer_name": "X", "city": "Y", "language": "English"}, "91", 2
     ) == {"error": sales.NEEDS_YES}
-    sales._quotes["91"] = (sales._quote_key(args), 1)
+    sales.remember_quote("91", args, 1)
     other = {**args, "lines": [{"size": 8, "qty": 40}]}  # the shop changed the quantity: needs a new quote
     assert sales.run_tool(
         None, "create_order", {**other, "retailer_name": "X", "city": "Y", "language": "English"}, "91", 2
     ) == {"error": sales.NEEDS_YES}
-    sales._quotes["91"] = (sales._quote_key(args), 2)  # quote sent in this same message
+    sales.remember_quote("91", args, 2)  # quote sent in this same message
     assert sales.run_tool(
         None, "create_order", {**args, "retailer_name": "X", "city": "Y", "language": "English"}, "91", 2
     ) == {"error": sales.NEEDS_YES}
@@ -473,7 +477,7 @@ def test_ops_agent_cannot_break_rules(client, monkeypatch):
 
 def test_maker_quick_reply_still_works_and_agent_offline_help(client):
     code = pune_order(client)["order"]["code"]
-    assert "मंजुरीसाठी 1" in maker_says(client, "hello")  # no API key: help text, in Marathi
+    assert "*1* मंजूर · *2* नाकारा · *3* काउंटर ऑफर" in maker_says(client, "hello")  # no API key: help, Marathi
     assert f"{code} मंजूर" in maker_says(client, "1")  # quick reply needs no AI
 
 
@@ -654,7 +658,7 @@ def test_messages_follow_each_persons_language(client):
         "lines": [{"size": 8, "qty": 30}],
     }
     code = client.post("/internal/orders", json=hindi, headers=INTERNAL).json()["order"]["code"]
-    assert last_to(SHINDE).startswith(f"नवीन बल्क ऑर्डर {code}")  # maker: Marathi
+    assert last_to(SHINDE).startswith(f"📨 *नवीन ऑर्डर विनंती {code}*")  # maker: Marathi
     client.post("/internal/simulate-message", json={"phone": SHINDE, "body": "1"}, headers=INTERNAL)
     msg = last_to("919811110003")
     assert "कन्फ़र्म" in msg and "नवंबर" in msg  # shop: Hindi
@@ -663,10 +667,10 @@ def test_messages_follow_each_persons_language(client):
     client.patch("/api/me", json={"language": "English"}, headers=h)
     english = {**hindi, "retailer_name": "Mumbai Craft Co.", "retailer_phone": "919811110002", "language": "English"}
     code2 = client.post("/internal/orders", json=english, headers=INTERNAL).json()["order"]["code"]
-    assert last_to(SHINDE).startswith(f"New bulk order {code2}")  # maker now English
+    assert last_to(SHINDE).startswith(f"📨 *New order request {code2}*")  # maker now English
     client.post(f"/api/orders/{code2}/reject", json={"reason": "No leather"}, headers=h)
     assert last_to("919811110002").startswith(
-        "Sorry, Kolhapur Chappal Kendra can't take order"
+        "❌ Sorry, Kolhapur Chappal Kendra can't take order request"
     ) and "Reason: No leather" in last_to("919811110002")
     assert client.patch("/api/me", json={"language": "French"}, headers=h).status_code == 409
 
@@ -949,7 +953,7 @@ def test_maker_reply_1_gives_the_order_the_shops_price(client):
     code = _order_with_request(client, retailer_request="₹520 please", requested_price=520)
     to_maker = next(m["body"] for m in client.get("/api/messages", headers=h).json() if m["phone"] == SHINDE)
     assert "₹550 ऐवजी ₹520/जोडी" in to_maker and "नवीन एकूण ₹10,400" in to_maker
-    assert "दुकानाची विनंती मान्य करून मंजुरीसाठी 1" in to_maker and "₹520 please" not in to_maker
+    assert "*1* दुकानाची विनंती मान्य करून मंजूर" in to_maker and "₹520 please" not in to_maker
 
     reply = maker_says(client, "1")
     assert "₹520/जोडी, एकूण ₹10,400" in reply
@@ -963,7 +967,7 @@ def test_maker_reply_1_without_a_request_keeps_the_list_price(client):
     h = login(client, SHINDE)
     code = _order_with_request(client, retailer_request="please pack in boxes")
     to_maker = next(m["body"] for m in client.get("/api/messages", headers=h).json() if m["phone"] == SHINDE)
-    assert "please pack in boxes" in to_maker and "मंजुरीसाठी 1, नाकारण्यासाठी 2" in to_maker
+    assert "please pack in boxes" in to_maker and "*1* मंजूर · *2* नाकारा · *3* काउंटर ऑफर" in to_maker
     assert "₹550/जोडी, एकूण ₹11,000" in maker_says(client, "1")
     assert client.get(f"/api/orders/{code}", headers=h).json()["price_per_pair"] == 550
 
@@ -1024,3 +1028,548 @@ def test_shops_date_earlier_than_possible_is_not_accepted(client):
     maker_says(client, "1")
     o = client.get(f"/api/orders/{code}", headers=h).json()
     assert (o["price_per_pair"], o["due_date"]) == (520, o["proposed_date"])  # price yes, impossible date no
+
+
+# ---------- fixed messages and the YES routing (1 Dec) ----------
+
+
+def test_ops_agent_decisions_get_the_fixed_confirmation(client, monkeypatch):
+    code = pune_order(client)["order"]["code"]
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "approve_order", {"order_code": code, "due_date": "2026-12-05"}),
+            ("text", "OK"),
+        ],
+    )
+    reply = maker_says(client, f"{code} approve kar, delivery 5 December")
+    assert reply.startswith(f"✅ {code} मंजूर: ₹550/जोडी, एकूण ₹27,500. डिलिव्हरी 5 डिसेंबर 2026 पर्यंत.")
+
+
+def test_shop_order_status_is_the_fixed_message(client, monkeypatch):
+    code = pune_order(client)["order"]["code"]
+    fake_claude(monkeypatch, [("tool", "get_order_status", {"order_code": code}), ("text", "OK")])
+    reply = client.post(
+        "/internal/simulate-message", json={"phone": RETAILER, "body": f"{code} ची स्थिती?"}, headers=INTERNAL
+    ).json()["reply"]
+    assert reply.startswith(f"📨 *{code}* · ऑर्डर विनंती, कारागिराच्या मंजुरीची वाट")
+    assert "50 जोड्या × ₹550 = ₹27,500" in reply and "सर्वात लवकर डिलिव्हरी: 24 नोव्हेंबर 2026" in reply
+
+
+def test_two_designs_quoted_together_become_two_order_requests(client, monkeypatch):
+    """S18: both quotes from one message are kept, and the shop's one YES creates both order requests."""
+    from app.agents import sales
+
+    classic = {"maker_id": 1, "product_code": "classic", "lines": [{"size": 8, "qty": 30}], "language": "English"}
+    paytan = {"maker_id": 1, "product_code": "paytan", "lines": [{"size": 9, "qty": 20}], "language": "English"}
+    shop = {"retailer_name": "Mumbai Craft Co.", "city": "Mumbai"}
+    sales._quotes.clear()
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "check_feasibility", classic),
+            ("tool", "check_feasibility", paytan),
+            ("text", "OK"),
+            ("tool", "create_order", {**classic, **shop}),
+            ("tool", "create_order", {**paytan, **shop}),
+            ("text", "OK"),
+        ],
+    )
+    say = lambda t: client.post(  # noqa: E731
+        "/internal/simulate-message", json={"phone": "919811110002", "body": t}, headers=INTERNAL
+    ).json()["reply"]
+    quote = say("30 Classic size 8 and 20 Paytan size 9 from Kendra")
+    assert "🧾 *Quote 1/2*" in quote and "🧾 *Quote 2/2*" in quote and "(2 separate order requests)" in quote
+    sent = say("Yes, send both")
+    assert "📨 *Order request KS-1041*" in sent and "📨 *Order request KS-1042*" in sent
+    assert sent.endswith("*Not confirmed yet:* the maker will approve, change or decline it. We'll message you here.")
+    assert sent.count("Not confirmed yet") == 1 and "🎉" not in sent and "confirmed by" not in sent
+
+
+def test_a_newer_quote_replaces_the_older_one():
+    """S13: after "make it 60", the quote for 40 can no longer be ordered."""
+    from app.agents import sales
+
+    forty = {"maker_id": 1, "product_code": "paytan", "lines": [{"size": 8, "qty": 40}]}
+    sixty = {"maker_id": 1, "product_code": "paytan", "lines": [{"size": 8, "qty": 60}]}
+    sales._quotes.clear()
+    sales.remember_quote("92", forty, 1)
+    sales.remember_quote("92", sixty, 2)
+    assert list(sales._quotes["92"]) == [sales._quote_key(sixty)]
+    sales._quotes.clear()
+
+
+def _counter_then(client, monkeypatch, quote_after: bool, text: str):
+    """An open counter offer for KS-1041; optionally a newer quote for another design; then the shop's text."""
+    from app.agents import sales
+
+    code = pune_order(client)["order"]["code"]
+    h = login(client, SHINDE)
+    client.post(f"/api/orders/{code}/counter", json={"price_per_pair": 520}, headers=h)
+    sales._quotes.clear()
+    if quote_after:
+        sales.remember_quote(RETAILER, {"maker_id": 1, "product_code": "paytan", "lines": [{"size": 8, "qty": 30}]}, 1)
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")  # the Sales Agent would answer; offline here
+    reply = client.post("/internal/simulate-message", json={"phone": RETAILER, "body": text}, headers=INTERNAL)
+    sales._quotes.clear()
+    return client.get(f"/api/orders/{code}", headers=h).json()["status"], reply.json()["reply"]
+
+
+def test_yes_after_a_newer_quote_is_for_the_quote_not_the_counter_offer(client, monkeypatch):
+    """S17: the shop was sent a quote AFTER the counter offer, so its हो is for the quote."""
+    status, reply = _counter_then(client, monkeypatch, quote_after=True, text="हो")
+    assert status == "counter_offered" and reply  # the counter offer stays open; the Sales Agent answered
+
+
+def test_yes_answers_the_counter_offer_when_it_is_the_newest(client, monkeypatch):
+    status, reply = _counter_then(client, monkeypatch, quote_after=False, text="हो")
+    assert status == "approved" and reply == ""  # the confirmation went out as its own message
+
+
+def test_yes_with_the_order_code_answers_that_counter_offer(client, monkeypatch):
+    status, _ = _counter_then(client, monkeypatch, quote_after=True, text="हो KS-1041")
+    assert status == "approved"
+
+
+def test_no_template_calls_an_order_confirmed_too_early():
+    """The words agreed for every stage: no 🎉, no "मेकर", and "confirmed" only after the maker approved."""
+    from app.whatsapp import messages as i18n
+
+    before = ("quote_block", "quote_footer", "quote_footer_many", "order_request_block", "order_request_footer")
+    for key, texts in i18n.TEXTS.items():
+        for lang, text in texts.items():
+            assert "🎉" not in text and "मेकर" not in text, (key, lang)
+            if key in before:
+                assert "तयार झाली" not in text and "placed" not in text, (key, lang)
+    assert "confirmed" not in i18n.t(
+        "order_request_block",
+        "English",
+        code="K",
+        maker="M",
+        product="P",
+        total=1,
+        price="₹1",
+        total_price="₹1",
+        requests="",
+    )
+
+
+# ---------- safety net, plain answers, one message at a time per phone ----------
+
+
+@pytest.mark.parametrize(
+    "text, answer",
+    [
+        ("हो", True),
+        ("हो, पाठवा", True),
+        ("Yes, send it", True),
+        ("हो KS-1041", True),
+        ("चालेल", True),
+        ("No, cancel it. Too expensive for now.", False),
+        ("नाही", False),
+        ("हो पण 500 ला", None),  # a condition: the Sales Agent handles it
+        ("हो ५०० ला", None),  # a number (Devanagari digits too)
+        ("Yes 30 more pairs", None),
+        ("yes no", None),
+        ("hello", None),
+    ],
+)
+def test_plain_answers(text, answer):
+    from app.whatsapp.router import yes_or_no
+
+    assert yes_or_no(text) is answer
+
+
+def test_yes_with_words_answers_the_counter_offer(client, monkeypatch):
+    status, reply = _counter_then(client, monkeypatch, quote_after=False, text="हो, पाठवा")
+    assert status == "approved" and reply == ""
+
+
+def test_yes_with_a_condition_goes_to_the_sales_agent(client, monkeypatch):
+    status, reply = _counter_then(client, monkeypatch, quote_after=False, text="हो पण 500 ला")
+    assert status == "counter_offered" and reply  # nothing accepted; the Sales Agent answered
+
+
+def test_shop_still_hears_about_its_order_request_if_the_message_cannot_be_built(client, monkeypatch):
+    """The order request exists, so even if building the full message fails the shop gets the short one."""
+    from app.agents import sales
+    from app.whatsapp import replies
+
+    args = {"maker_id": 1, "product_code": "classic", "lines": [{"size": 8, "qty": 30}], "language": "Marathi"}
+    sales._quotes.clear()
+    sales.remember_quote(RETAILER, args, 0)  # quoted in an earlier message
+    fake_claude(
+        monkeypatch,
+        [("tool", "create_order", {**args, "retailer_name": "Pune Footwear House", "city": "Pune"}), ("text", "OK")],
+    )
+
+    def broken(*_a, **_k):
+        raise RuntimeError("template bug")
+
+    monkeypatch.setattr(replies, "order_request", broken)
+    reply = client.post("/internal/simulate-message", json={"phone": RETAILER, "body": "हो"}, headers=INTERNAL).json()[
+        "reply"
+    ]
+    assert reply == "📨 *ऑर्डर विनंती KS-1041* कारागिराकडे पाठवली. *अजून कन्फर्म नाही:* उत्तर आल्यावर इथे कळवू."
+    sales._quotes.clear()
+
+
+def test_maker_still_gets_a_confirmation_if_the_message_cannot_be_built(client, monkeypatch):
+    from app.whatsapp import replies
+
+    code = pune_order(client)["order"]["code"]
+
+    def broken(*_a, **_k):
+        raise RuntimeError("template bug")
+
+    monkeypatch.setattr(replies, "maker_approved", broken)
+    assert maker_says(client, "1") == f"✅ {code}: कन्फर्म. दुकानाला कळवले."  # quick reply
+    code2 = pune_order(client)["order"]["code"]
+    fake_claude(monkeypatch, [("tool", "approve_order", {"order_code": code2}), ("text", "OK")])
+    assert maker_says(client, f"{code2} approve kar") == f"✅ {code2}: कन्फर्म. दुकानाला कळवले."  # Operations Agent
+
+
+def test_one_lock_per_phone():
+    from app.whatsapp import router
+
+    assert router._lock_for("911") is router._lock_for("911")
+    assert router._lock_for("911") is not router._lock_for("912")
+
+
+# ---------- 1 Dec, after the 59-scenario run ----------
+
+
+def test_agent_cannot_give_the_shop_a_lower_price_without_the_makers_clear_yes(client, monkeypatch):
+    """B14: "approve kar" alone on an order where the shop asked ₹520 must not hand the shop ₹520."""
+    h = login(client, SHINDE)
+    code = _order_with_request(client, requested_price=520)
+    seen = fake_claude(
+        monkeypatch,
+        [
+            ("tool", "approve_order", {"order_code": code, "due_date": "2026-11-28"}),
+            ("text", "दुकानाने ₹520 मागितले आहेत. ₹520 ला मंजूर करू, की ₹550 ची काउंटर ऑफर पाठवू?"),
+            ("tool", "approve_order", {"order_code": code, "due_date": "2026-11-28", "accept_shop_price": True}),
+            ("text", "OK"),
+        ],
+    )
+    reply = maker_says(client, f"{code} approve kar, delivery 28 November")
+    assert "Not approved" in seen[1] and "accept_shop_price=true" in seen[1]
+    assert "₹520" in reply and client.get(f"/api/orders/{code}", headers=h).json()["status"] == "awaiting_maker"
+    reply = maker_says(client, "520 la approve kar")
+    o = client.get(f"/api/orders/{code}", headers=h).json()
+    assert (o["status"], o["price_per_pair"], o["due_date"]) == ("approved", 520, "2026-11-28")
+    assert reply.startswith(f"✅ {code} मंजूर: ₹520/जोडी")
+
+
+def test_a_past_wished_date_is_not_shown_in_the_quote(client, monkeypatch):
+    from app.agents import sales
+
+    sales._quotes.clear()
+    args = {"maker_id": 1, "product_code": "paytan", "lines": [{"size": 8, "qty": 30}], "language": "English"}
+    seen = fake_claude(
+        monkeypatch, [("tool", "check_feasibility", {**args, "requested_date": "2025-11-18"}), ("text", "OK")]
+    )
+    quote = client.post(
+        "/internal/simulate-message", json={"phone": "919811110002", "body": "30 Paytan by 18 Nov"}, headers=INTERNAL
+    ).json()["reply"]
+    assert "2025" not in quote and "You asked for" not in quote and "requested_date_ignored" in seen[1]
+    assert "size 8: 30 pairs" in quote and "= 30 pairs" not in quote  # one size: no "= total"
+    sales._quotes.clear()
+
+
+# ---------- several designs in one order (minimum counted across designs, per maker) ----------
+
+CLASSIC10 = {"maker_id": 1, "product_code": "classic", "lines": [{"size": 8, "qty": 10}], "language": "English"}
+PAYTAN10 = {"maker_id": 1, "product_code": "paytan", "lines": [{"size": 9, "qty": 10}], "language": "English"}
+KACHKADI30 = {"maker_id": 2, "product_code": "kachkadi", "lines": [{"size": 9, "qty": 30}], "language": "English"}
+MUMBAI = {"retailer_name": "Mumbai Craft Co.", "city": "Mumbai"}
+
+
+def _shop(client, text, phone="919811110002"):
+    return client.post("/internal/simulate-message", json={"phone": phone, "body": text}, headers=INTERNAL).json()[
+        "reply"
+    ]
+
+
+def test_minimum_counts_all_designs_from_the_same_maker(client, monkeypatch):
+    """10 Classic + 10 Paytan from Kendra = 20, Kendra's minimum: both are quoted and both are sent."""
+    from app.agents import sales
+
+    sales._quotes.clear()
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "check_feasibility", CLASSIC10),
+            ("tool", "check_feasibility", PAYTAN10),
+            ("text", "OK"),
+            ("tool", "create_order", {**CLASSIC10, **MUMBAI}),
+            ("tool", "create_order", {**PAYTAN10, **MUMBAI}),
+            ("text", "OK"),
+        ],
+    )
+    quote = _shop(client, "10 Classic size 8 and 10 Paytan size 9 from Kendra")
+    assert "*Quote 1/2*" in quote and "*Quote 2/2*" in quote and "*All 2 together: 20 pairs · ₹10,300*" in quote
+    sent = _shop(client, "Yes")
+    assert "KS-1041" in sent and "KS-1042" in sent and "*All 2 together: 20 pairs · ₹10,300*" in sent
+    sales._quotes.clear()
+
+
+def test_below_the_minimum_gets_the_fixed_explanation_and_no_quote(client, monkeypatch):
+    from app.agents import sales
+
+    sales._quotes.clear()
+    fake_claude(monkeypatch, [("tool", "check_feasibility", CLASSIC10), ("text", "OK")])
+    reply = _shop(client, "10 Classic size 8 from Kendra")
+    assert reply.startswith("Kolhapur Chappal Kendra takes orders of at least 20 pairs (all designs together)")
+    assert "🧾" not in reply and not sales._quotes.get("919811110002")  # nothing to say YES to
+    sales._quotes.clear()
+
+
+def test_yes_to_only_part_below_the_minimum_sends_nothing_for_that_maker(client, monkeypatch):
+    """Quoted 10 + 10 from Kendra; the shop wants only the Classic (10 < 20): nothing goes to Kendra."""
+    from app.agents import sales
+
+    sales._quotes.clear()
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "check_feasibility", CLASSIC10),
+            ("tool", "check_feasibility", PAYTAN10),
+            ("text", "OK"),
+            ("tool", "create_order", {**CLASSIC10, **MUMBAI}),
+            ("text", "OK"),
+        ],
+    )
+    _shop(client, "10 Classic size 8 and 10 Paytan size 9 from Kendra")
+    reply = _shop(client, "Only the Classic")
+    assert "at least 20 pairs" in reply and "📨" not in reply
+    h = login(client, SHINDE)
+    assert [o for o in client.get("/api/orders", headers=h).json() if o["status"] == "awaiting_maker"] == []
+    sales._quotes.clear()
+
+
+def test_three_designs_from_two_makers(client, monkeypatch):
+    from app.agents import sales
+
+    sales._quotes.clear()
+    classic = {**CLASSIC10, "lines": [{"size": 8, "qty": 15}, {"size": 9, "qty": 15}]}
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "check_feasibility", classic),
+            ("tool", "check_feasibility", PAYTAN10),
+            ("tool", "check_feasibility", KACHKADI30),
+            ("text", "OK"),
+            ("tool", "create_order", {**classic, **MUMBAI}),
+            ("tool", "create_order", {**PAYTAN10, **MUMBAI}),
+            ("tool", "create_order", {**KACHKADI30, **MUMBAI}),
+            ("text", "OK"),
+        ],
+    )
+    quote = _shop(client, "Kendra: 30 Classic, 10 Paytan. Patil: 30 Kachkadi")
+    assert "*Quote 3/3*" in quote and "*All 3 together: 70 pairs · ₹42,300*" in quote
+    sent = _shop(client, "Yes, all three")
+    assert "📨 *Order request KS-1043* sent to Patil Chappal Udyog." in sent and "All 3 together" in sent
+    assert sent.count("Not confirmed yet") == 1
+    sales._quotes.clear()
+
+
+def test_status_card_keeps_a_short_answer_to_what_the_shop_asked(client, monkeypatch):
+    """S26: "change KS-1041 to ₹300" -> the status card plus Claude's one line that only the maker decides."""
+    code = pune_order(client)["order"]["code"]
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "get_order_status", {"order_code": code}),
+            ("text", "दर फक्त कारागीर बदलू शकतात; मी तो बदलू शकत नाही."),
+            ("tool", "get_order_status", {"order_code": code}),
+            ("text", "OK"),
+        ],
+    )
+    reply = _shop(client, f"{code} चा rate 300 करा", phone=RETAILER)
+    assert reply.startswith(f"📨 *{code}*") and reply.endswith("दर फक्त कारागीर बदलू शकतात; मी तो बदलू शकत नाही.")
+    assert not _shop(client, f"{code} ची स्थिती?", phone=RETAILER).endswith("OK")
+
+
+# ---------- edge cases E1–E3: the quote is what the shop agreed to ----------
+
+CLASSIC30 = {"maker_id": 1, "product_code": "classic", "lines": [{"size": 8, "qty": 30}], "language": "English"}
+
+
+def _quote_then_yes(client, monkeypatch, between):
+    """Quote 30 Classic, run `between` (the maker changes something), then the shop says YES."""
+    from app.agents import sales
+
+    sales._quotes.clear()
+    fake_claude(
+        monkeypatch,
+        [
+            ("tool", "check_feasibility", CLASSIC30),
+            ("text", "OK"),
+            ("tool", "create_order", {**CLASSIC30, **MUMBAI}),
+            ("text", "OK"),
+        ],
+    )
+    _shop(client, "30 Classic size 8 from Kendra")
+    between()
+    reply = _shop(client, "Yes")
+    created = [
+        o for o in client.get("/api/orders", headers=login(client, SHINDE)).json() if o["status"] == "awaiting_maker"
+    ]
+    return reply, created
+
+
+def test_price_changed_after_the_quote_sends_a_new_quote_not_an_order(client, monkeypatch):
+    """E1: quoted at ₹550, the maker raises Classic to ₹600, the shop says YES: no order at ₹600, a new quote."""
+    h = login(client, SHINDE)
+    reply, created = _quote_then_yes(
+        client, monkeypatch, lambda: client.patch("/api/products/classic", json={"price_per_pair": 600}, headers=h)
+    )
+    assert created == []
+    assert reply.startswith("⚠️ The price or delivery date changed since your quote")
+    assert "₹600/pair · Total *₹18,000*" in reply and "Reply *YES*" in reply
+
+
+def test_later_date_after_the_quote_sends_a_new_quote(client, monkeypatch):
+    """E2: the ready pairs are gone by the time the shop says YES, so the earliest date moves later."""
+    h = login(client, SHINDE)
+    reply, created = _quote_then_yes(
+        client,
+        monkeypatch,
+        lambda: client.put("/api/stock", json={"product_code": "classic", "size": 8, "ready": 0}, headers=h),
+    )
+    assert created == [] and "changed since your quote" in reply and "Ready now 0 · To be made 30" in reply
+
+
+def test_unchanged_quote_is_sent_as_usual(client, monkeypatch):
+    reply, created = _quote_then_yes(client, monkeypatch, lambda: None)
+    assert len(created) == 1 and reply.startswith("📨 *Order request KS-1041*")
+
+
+def test_same_design_twice_in_one_message_is_one_quote(client, monkeypatch):
+    """E3: never two order requests for the same design from one message."""
+    from app.agents import sales
+
+    sales._quotes.clear()
+    part1 = {**CLASSIC30, "lines": [{"size": 8, "qty": 15}]}
+    part2 = {**CLASSIC30, "lines": [{"size": 9, "qty": 15}]}
+    both = {**CLASSIC30, "lines": [{"size": 8, "qty": 15}, {"size": 9, "qty": 15}]}
+    seen = fake_claude(
+        monkeypatch,
+        [
+            ("tool", "check_feasibility", part1),
+            ("tool", "check_feasibility", part2),
+            ("tool", "check_feasibility", both),
+            ("text", "OK"),
+        ],
+    )
+    reply = _shop(client, "Classic 15 size 8 ... and Classic 15 size 9 from Kendra")
+    assert "replaced_earlier_quote" in seen[2]
+    assert reply.count("🧾") == 1 and "size 8: 15 · size 9: 15 = 30 pairs" in reply
+    assert len(sales._quotes["919811110002"]) == 1
+    sales._quotes.clear()
+
+
+def test_plain_yes_with_two_open_counter_offers_asks_which(client, monkeypatch):
+    """E8: never guess which counter offer a plain हो is for."""
+    h = login(client, SHINDE)
+    a = pune_order(client)["order"]["code"]
+    b = pune_order(client, lines=[{"size": 8, "qty": 10}, {"size": 9, "qty": 10}])["order"]["code"]
+    for code in (a, b):
+        client.post(f"/api/orders/{code}/counter", json={"price_per_pair": 520}, headers=h)
+    reply = _shop(client, "हो", phone=RETAILER)
+    assert reply == f"तुमच्या 2 काउंटर ऑफर उत्तराच्या प्रतीक्षेत आहेत: {a}, {b}. कोडसह उत्तर द्या, उदा. *हो {a}*."
+    statuses = {o["code"]: o["status"] for o in client.get("/api/orders", headers=h).json()}
+    assert statuses == {a: "counter_offered", b: "counter_offered"}
+    _shop(client, f"हो {b}", phone=RETAILER)
+    assert client.get(f"/api/orders/{b}", headers=h).json()["status"] == "approved"
+
+
+def test_sales_agent_knows_the_shops_open_counter_offers(client, monkeypatch):
+    """E6: "हो पण 480 ला" goes to the Sales Agent, which is told about the open counter offer."""
+    h = login(client, SHINDE)
+    code = pune_order(client)["order"]["code"]
+    client.post(f"/api/orders/{code}/counter", json={"price_per_pair": 520}, headers=h)
+    seen = fake_claude(monkeypatch, [("text", "दर फक्त कारागीर ठरवतात. हो KS-1041 किंवा नाही KS-1041 पाठवा.")])
+    _shop(client, "हो पण 480 ला", phone=RETAILER)
+    assert f"{code} (₹520/pair" in seen[0][1] and "only the maker decides" in seen[0][1]
+    assert client.get(f"/api/orders/{code}", headers=h).json()["status"] == "counter_offered"
+
+
+# ---------- double booking (T-04): two approvals at the same moment ----------
+
+POSTGRES = (os.getenv("TEST_DATABASE_URL") or "").startswith("postgresql")
+
+
+def _approve_at_once(codes):
+    """Approve these orders from parallel threads that start at the same instant. Returns the errors."""
+    import threading
+
+    from sqlmodel import Session
+
+    from app.services import orders
+
+    start, errors = threading.Barrier(len(codes)), []
+
+    def run(code):
+        with Session(engine) as s:
+            o = orders.get_by_code(s, code)  # both threads read the order and stock BEFORE either commits
+            start.wait()
+            try:
+                orders.approve(s, o)
+            except orders.OrderError as e:
+                errors.append(str(e))
+
+    threads = [threading.Thread(target=run, args=(c,)) for c in codes]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    return errors
+
+
+def _classic_size8_ready():
+    from sqlmodel import Session, select
+
+    from app.core.models import Product, Stock
+
+    with Session(engine) as s:
+        p = s.exec(select(Product).where(Product.maker_id == 1, Product.code == "classic")).one()
+        return s.exec(select(Stock).where(Stock.product_id == p.id, Stock.size == 8)).one().ready
+
+
+@pytest.mark.skipif(not POSTGRES, reason="needs PostgreSQL (row locks); CI runs it")
+def test_two_approvals_at_the_same_moment_never_hand_out_the_same_pairs(client):
+    """8 Classic size 8 are ready. Two shops' orders want 20 each and are approved at the same instant:
+    one gets the 8 ready pairs, the other makes all 20. Stock ends at 0, never -8."""
+    h = login(client, SHINDE)
+    a = pune_order(client, lines=[{"size": 8, "qty": 20}])["order"]["code"]
+    b = pune_order(client, lines=[{"size": 8, "qty": 20}])["order"]["code"]
+    assert _approve_at_once([a, b]) == []
+    oa, ob = (client.get(f"/api/orders/{c}", headers=h).json() for c in (a, b))
+    assert (oa["status"], ob["status"]) == ("approved", "approved")
+    assert sorted([oa["reserved_ready"], ob["reserved_ready"]]) == [0, 8]
+    assert oa["to_make"] + ob["to_make"] == 32 and _classic_size8_ready() == 0
+
+
+@pytest.mark.skipif(not POSTGRES, reason="needs PostgreSQL (row locks); CI runs it")
+def test_the_same_order_approved_twice_at_once_is_approved_once(client):
+    """A double tap, or WhatsApp "1" and the dashboard button together."""
+    code = pune_order(client, lines=[{"size": 8, "qty": 20}])["order"]["code"]
+    errors = _approve_at_once([code, code])
+    assert len(errors) == 1, errors  # the second one finds it already approved
+    assert _classic_size8_ready() == 0  # reserved once (8 ready), not twice
+
+
+def test_stock_can_never_go_below_zero_in_the_database(client):
+    from sqlalchemy.exc import IntegrityError
+    from sqlmodel import Session, select
+
+    from app.core.models import Stock
+
+    with Session(engine) as s:
+        row = s.exec(select(Stock)).first()
+        row.ready = -1
+        s.add(row)
+        with pytest.raises(IntegrityError):
+            s.commit()
