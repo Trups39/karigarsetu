@@ -13,6 +13,7 @@ Built by **Trupti Bhosale** (from Kolhapur) for the **GoDaddy Inclusive Innovati
 | | |
 |---|---|
 | **Live site** | https://karigarsetu.co.in |
+| **Main submission demo video** | [https://youtu.be/y9eW0VsIA-U](https://youtu.be/y9eW0VsIA-U) |
 | **Demo video** | [youtu.be/bXBJ9uguwfM](https://youtu.be/bXBJ9uguwfM) (full retailer-to-artisan flow) |
 | **WhatsApp bot** | +1 555 156 7876 (Meta test number) |
 | **Contact** | contact@karigarsetu.co.in |
